@@ -235,6 +235,64 @@ static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixe
   lv_disp_flush_ready(driver);
 }
 
+static void test_sleep_animations() {
+  auto *spinner = lv_spinner_create(lv_scr_act(), 1000, 60);
+  auto *animation = lv_anim_get(spinner, nullptr);
+  assert(animation != nullptr);
+  const auto paused_time = animation->act_time;
+  GuppyScreen::pause_animations(true);
+  // If another callback resumes the animation timer, it is already due.
+  lv_timer_ready(lv_anim_get_timer());
+
+  int touch_reads = 0;
+  lv_indev_drv_t input;
+  lv_indev_drv_init(&input);
+  input.type = LV_INDEV_TYPE_POINTER;
+  input.user_data = &touch_reads;
+  input.read_cb = [](lv_indev_drv_t *driver, lv_indev_data_t *data) {
+    ++*static_cast<int *>(driver->user_data);
+    data->state = LV_INDEV_STATE_REL;
+  };
+  auto *pointer = lv_indev_drv_register(&input);
+  lv_timer_ready(pointer->driver->read_timer);
+
+  struct Update {
+    lv_obj_t *spinner = nullptr;
+    int calls = 0;
+  } update;
+  auto *timer = lv_timer_create([](lv_timer_t *timer) {
+    auto *update = static_cast<Update *>(timer->user_data);
+    ++update->calls;
+    // A metadata/UI update can create animations after the loop paused them.
+    update->spinner = lv_spinner_create(lv_scr_act(), 1000, 60);
+  }, 1, &update);
+  lv_timer_set_repeat_count(timer, 1);
+  lv_timer_ready(timer);
+  lv_timer_handler();
+  assert(update.calls == 1 && touch_reads > 0);
+  assert(lv_anim_get_timer()->paused);
+  assert(animation->act_time == paused_time);
+  auto *added_animation = lv_anim_get(update.spinner, nullptr);
+  assert(added_animation != nullptr && added_animation->act_time == 0);
+
+  usleep(40000);
+  lv_timer_handler();
+  assert(animation->act_time == paused_time && added_animation->act_time == 0);
+  GuppyScreen::pause_animations(false);
+  assert(!lv_anim_get_timer()->paused);
+  usleep(40000);
+  lv_timer_handler();
+  assert(animation->act_time > paused_time && added_animation->act_time > 0);
+
+  GuppyScreen::pause_animations(true);
+  lv_obj_del(spinner);
+  lv_obj_del(update.spinner);
+  lv_indev_delete(pointer);
+  GuppyScreen::pause_animations(false);
+  assert(lv_anim_count_running() == 0 && lv_anim_get_timer()->paused);
+  std::puts("display sleep pauses animations while input and UI timers keep running");
+}
+
 static void test_tile_captions(PrintPanel &panel, PrintStatusPanel &status) {
   struct Example {
     std::string filename;
@@ -1395,6 +1453,7 @@ int main(int argc, char **argv) {
   lv_theme_set_apply_cb(&custom_theme, GuppyScreen::new_theme_apply_cb);
   lv_disp_set_theme(display, &custom_theme);
 
+  test_sleep_animations();
   KWebSocketClient ws(nullptr);
   std::mutex lock;
   printer_state("standby");
