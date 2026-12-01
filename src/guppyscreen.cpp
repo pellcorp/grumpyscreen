@@ -27,6 +27,19 @@ namespace fs = std::experimental::filesystem;
 namespace {
 constexpr double calibration_version = 2.0;
 
+bool animations_paused = false;
+lv_timer_cb_t animation_timer_cb = nullptr;
+
+void handle_animation_timer(lv_timer_t *timer) {
+  if (animations_paused) {
+    // Adding or removing an animation can resume this timer inside another
+    // LVGL timer callback, after the loop has already paused it.
+    lv_timer_pause(timer);
+    return;
+  }
+  animation_timer_cb(timer);
+}
+
 #if defined(GUPPY_FBDEV) && !defined(COSMOS)
 std::string backlight_dir;
 std::string backlight_max;
@@ -225,6 +238,10 @@ void GuppyScreen::loop() {
 #endif
 
     lv_lock.lock();
+#ifndef OS_ANDROID
+    // Network callbacks can add animations between loop iterations.
+    pause_animations(is_sleeping.load());
+#endif
     const uint32_t time_till_next = lv_timer_handler();
 
 #ifdef OS_ANDROID
@@ -298,6 +315,7 @@ void GuppyScreen::loop() {
         }
       }
     }
+    pause_animations(is_sleeping.load());
 #endif
 
     lv_lock.unlock();
@@ -336,6 +354,24 @@ void GuppyScreen::loop() {
     }
 #endif
     usleep(wait_ms * 1000);
+  }
+}
+
+// Called under lv_lock. Pause only the animation timer; input, network-driven
+// UI updates and other LVGL timers must keep working while the screen sleeps.
+void GuppyScreen::pause_animations(bool pause) {
+  lv_timer_t *timer = lv_anim_get_timer();
+  if (timer->timer_cb != &handle_animation_timer) {
+    animation_timer_cb = timer->timer_cb;
+    lv_timer_set_cb(timer, &handle_animation_timer);
+  }
+  const bool was_paused = animations_paused;
+  animations_paused = pause;
+  if (pause) {
+    lv_timer_pause(timer);
+  } else if (was_paused && lv_anim_count_running() > 0) {
+    lv_timer_resume(timer);
+    lv_timer_ready(timer);
   }
 }
 
