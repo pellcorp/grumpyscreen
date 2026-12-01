@@ -80,6 +80,33 @@ Useful `SIM_ARGS` flags (`python3 tools/fake_moonraker.py --help` lists all):
 
 `fake_wpa_supplicant.py` starts joined to `HomeNet`; every secured network's password is `printer123`. `--fail wrong-key|assoc-reject|not-found` makes connects fail, `--known "SSID:psk"` seeds a saved network.
 
+### Wi-Fi scan timeouts
+
+To reproduce a scan that silently stops completing:
+
+```sh
+SIM_WIFI_ARGS="--scan-mode no-results" ./sim.sh
+```
+
+Open Settings → Network. The fake supplicant replies `OK` to `SCAN`, but sends
+no scan results or error events. The spinner should stop after
+`[ui] wifi_scan_timeout_sec` (15 seconds by default), showing the timeout error
+and Retry. Retrying times out again while this mode is enabled.
+
+Use `--scan-mode no-reply` to also suppress the `SCAN` command reply. This
+exercises the same UI timeout while the WPA worker waits for its own control
+request timeout and retries. Other commands, including `ATTACH` and `PING`,
+still work. Omitting `--scan-mode`, or choosing `normal`, restores normal scans.
+Both modes also work when running `fake_wpa_supplicant.py` on its own.
+
+The UI detects the missing completion; it cannot identify why supplicant or
+the driver stalled. GrumpyScreen logs `Wi-Fi scan timed out` at error level,
+so no debug setting is needed to see the timeout. In the simulator, look in
+the session's `screen-*.log`; `wpa.log` records which scan response or events
+were deliberately withheld. On a printer, diagnosing the underlying cause
+may require supplicant and kernel/driver logs, even if no error event reached
+the screen.
+
 ## Test prints
 
 `tools/sim_gcodes/` holds real Klipper gcode in OrcaSlicer's layout, with a short start and end sequence, embedded thumbnails and object labels. `tools/make_sim_gcodes.py` regenerates them.

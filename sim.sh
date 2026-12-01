@@ -12,6 +12,7 @@
 #   SIM_USB=1 ./sim.sh
 #   SIM_CFG_OVERRIDE=/path/to/grumpyscreen.ini ./sim.sh
 #   SIM_ARGS="--extruders 2 --rgb-led --update nightly" ./sim.sh
+#   SIM_WIFI_ARGS="--scan-mode no-results" ./sim.sh
 #   python3 tools/fake_moonraker.py --help      # every SIM_ARGS flag
 set -e
 cd "$(dirname "$0")"

@@ -173,7 +173,8 @@ static void disconnect(Fixture &f) {
 }
 
 static lv_obj_t *browser() {
-  auto *reload = find_icon(lv_scr_act(), Icons::REFRESH_IMG);
+  // Wi-Fi Retry shares the refresh icon; identify Spoolman's Reload action.
+  auto *reload = find_label(lv_scr_act(), "Reload");
   assert(reload);
   return lv_obj_get_parent(lv_obj_get_parent(lv_obj_get_parent(reload)));
 }

@@ -16,6 +16,8 @@ SET_NETWORK, and the open "Cafe Free WiFi" only matches a network configured
 with key_mgmt NONE. "Neighbour" connects, then drops after a few seconds.
 
     --fail wrong-key|assoc-reject|not-found   every connect attempt fails that way
+    --scan-mode no-results  SCAN returns OK but never emits results or errors
+    --scan-mode no-reply    SCAN gets no reply, results or errors
     --known "SSID[:psk]"   seed a saved network, repeatable
     --connected SSID       the network it starts joined to; none for nothing
 
@@ -29,6 +31,7 @@ import socket
 import threading
 
 PASSWORD = "printer123"
+SCAN_MODE = "normal"
 FAIL = {"mode": None}
 FAIL_EVENTS = {
     "wrong-key": ['CTRL-EVENT-SSID-TEMP-DISABLED id=%(id)d ssid="%(ssid)s" auth_failures=1 '
@@ -140,6 +143,12 @@ def handle(cmd, addr):
     if cmd == "PING":
         return "PONG"
     if cmd == "SCAN":
+        if SCAN_MODE == "no-results":
+            print("  sim: SCAN accepted; withholding scan events", flush=True)
+            return "OK"
+        if SCAN_MODE == "no-reply":
+            print("  sim: withholding SCAN reply and scan events", flush=True)
+            return None
         later(1.2, "<3>CTRL-EVENT-SCAN-STARTED ")
         later(2.0, "<3>CTRL-EVENT-SCAN-RESULTS ")
         return "OK"
@@ -214,7 +223,7 @@ def handle(cmd, addr):
 
 
 def main():
-    global sock, PASSWORD
+    global sock, PASSWORD, SCAN_MODE
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default="/tmp/fake-wpa", help="directory to put the control socket in")
     ap.add_argument("--iface", default="wlan0",
@@ -223,9 +232,12 @@ def main():
     ap.add_argument("--connected", default="HomeNet",
                     help="saved network the sim starts joined to; 'none' starts with nothing saved")
     ap.add_argument("--fail", choices=sorted(FAIL_EVENTS), help="make connect attempts fail this way")
+    ap.add_argument("--scan-mode", choices=("normal", "no-results", "no-reply"), default="normal",
+                    help="normal scans, accepted scans with no events, or scans with no reply or events")
     ap.add_argument("--known", action="append", default=[], help='seed a saved network, "SSID" or "SSID:psk"')
     args = ap.parse_args()
     FAIL["mode"] = args.fail
+    SCAN_MODE = args.scan_mode
     START["known"] = args.known
     PASSWORD = args.password
     START["ssid"] = "" if args.connected == "none" else args.connected
@@ -244,6 +256,8 @@ def main():
         cmd = data.decode(errors="replace").strip()
         print("  %s" % cmd.splitlines()[0][:60])
         reply = handle(cmd, addr)
+        if reply is None:
+            continue
         # every ctrl_iface reply ends in a newline; wpa_ctrl_attach accepts only "OK\n"
         sock.sendto((reply if reply.endswith("\n") else reply + "\n").encode(), addr)
 
