@@ -180,6 +180,45 @@ static json file_list(int count = 18) {
   return {{"result", files}};
 }
 
+static lv_obj_t *refresh_spinner() {
+  for (uint32_t i = 0; i < lv_obj_get_child_cnt(panel_root); ++i) {
+    auto *child = lv_obj_get_child(panel_root, i);
+    if (lv_obj_check_type(child, &lv_spinner_class)) {
+      return child;
+    }
+  }
+  return nullptr;
+}
+
+static void test_refresh_with_visible_tiles(PrintPanel &panel) {
+  panel.foreground();
+  assert(refresh_spinner());
+  reply_files(file_list(2));
+  assert(!refresh_spinner());
+  auto preview = take("server.files.metadata");
+
+  // A file-list notification can arrive while individual previews are loading.
+  // Keep those tiles visible without covering them with the large spinner.
+  panel.subscribe();
+  assert(!refresh_spinner());
+  reply_files(file_list(2));
+  assert(!refresh_spinner());
+  auto stale_metadata = metadata();
+  preview.callback(stale_metadata);
+  while (!requests.empty()) {
+    reply("server.files.metadata", metadata());
+  }
+  assert(!find_spinner(panel_root));
+
+  panel.subscribe();
+  assert(!refresh_spinner());
+  auto stale = take("server.files.list");
+  panel.background();
+  auto listing = file_list(2);
+  stale.callback(listing);
+  assert(!find_spinner(panel_root) && requests.empty());
+}
+
 static int screen_width, screen_height;
 static std::vector<unsigned char> screenshot;
 static void flush(lv_disp_drv_t *driver, const lv_area_t *area, lv_color_t *pixels) {
@@ -1424,6 +1463,7 @@ int main(int argc, char **argv) {
   panel_root = panel.get_container();
   requests.clear();
   test_refresh_spinner(panel);
+  test_refresh_with_visible_tiles(panel);
   panel.foreground();
   test_tile_captions(panel, status);
   test_preview_cache(panel);

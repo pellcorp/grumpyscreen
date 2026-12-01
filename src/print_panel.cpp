@@ -176,6 +176,7 @@ PrintPanel::~PrintPanel() {
 }
 
 void PrintPanel::populate_files(json &j, bool available) {
+  set_loading_spinner(files_cont, spinner, false);
   const std::string selected = cur_file == NULL ? "" : cur_file->full_path;
   cur_file = NULL;
   int scroll_y = lv_obj_get_scroll_y(file_grid);
@@ -263,7 +264,8 @@ void PrintPanel::subscribe() {
   refreshing_files = true;
   refresh_pending = false;
   update_actions();
-  set_loading_spinner(files_cont, spinner, true);
+  // Existing tiles keep their own preview spinners while the list refreshes.
+  set_loading_spinner(files_cont, spinner, tiles.empty());
   const uint64_t generation = refresh_generation;
   ws.send_jsonrpc("server.files.list", {{"root", "gcodes"}}, [this, generation](json &d) {
     std::lock_guard<std::mutex> lock(lv_lock);
