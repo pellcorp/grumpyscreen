@@ -85,7 +85,7 @@ PrintPanel::PrintPanel(KWebSocketClient &websocket, std::mutex &lock, PrintStatu
   : NotifyConsumer(lock)
   , ws(websocket)
   , files_cont(create_screen(parent))
-  , spinner(lv_spinner_create(files_cont, 1000, 60))
+  , spinner(nullptr)
   , browser_view(create_row(files_cont))
   , file_view(lv_obj_create(lv_layer_top()))
   , file_dialog(lv_obj_create(file_view))
@@ -107,6 +107,7 @@ PrintPanel::PrintPanel(KWebSocketClient &websocket, std::mutex &lock, PrintStatu
     auto *panel = static_cast<PrintPanel *>(lv_event_get_user_data(e));
     panel->visible = false;
     panel->files_cont = NULL;
+    panel->spinner = nullptr;
     panel->file_grid = NULL;
     panel->scroll_extent = NULL;
   }, LV_EVENT_DELETE, this);
@@ -155,13 +156,6 @@ PrintPanel::PrintPanel(KWebSocketClient &websocket, std::mutex &lock, PrintStatu
     lv_obj_set_grid_cell(actions[c]->get_container(), LV_GRID_ALIGN_STRETCH, c, 1, LV_GRID_ALIGN_STRETCH, 1, 1);
   }
   lv_obj_add_style(delete_btn.get_button(), &styles().icon_danger, 0);
-
-  lv_obj_set_size(spinner, scale_r(60), scale_r(60));
-  lv_obj_set_style_arc_width(spinner, scale_r(6), LV_PART_MAIN);
-  lv_obj_set_style_arc_width(spinner, scale_r(6), LV_PART_INDICATOR);
-  lv_obj_add_flag(spinner, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN);
-  lv_obj_align(spinner, LV_ALIGN_CENTER, 0, 0);
-  lv_obj_move_foreground(spinner);
 
   ws.register_notify_update(this);
   ws.register_method_callback("notify_filelist_changed", "PrintPanel",
@@ -269,7 +263,7 @@ void PrintPanel::subscribe() {
   refreshing_files = true;
   refresh_pending = false;
   update_actions();
-  lv_obj_clear_flag(spinner, LV_OBJ_FLAG_HIDDEN);
+  set_loading_spinner(files_cont, spinner, true);
   const uint64_t generation = refresh_generation;
   ws.send_jsonrpc("server.files.list", {{"root", "gcodes"}}, [this, generation](json &d) {
     std::lock_guard<std::mutex> lock(lv_lock);
@@ -311,7 +305,7 @@ void PrintPanel::subscribe() {
 
 void PrintPanel::finish_refresh() {
   refreshing_files = false;
-  lv_obj_add_flag(spinner, LV_OBJ_FLAG_HIDDEN);
+  set_loading_spinner(files_cont, spinner, false);
   update_actions();
   if (refresh_pending) {
     subscribe();
@@ -356,7 +350,9 @@ void PrintPanel::update_source_tabs(bool available) {
       panel->select_source();
     }
   }, LV_EVENT_VALUE_CHANGED, this);
-  lv_obj_move_foreground(spinner);
+  if (spinner != nullptr) {
+    lv_obj_move_foreground(spinner);
+  }
 }
 
 void PrintPanel::select_source() {
@@ -386,7 +382,7 @@ void PrintPanel::background() {
   visible = false;
   show_browser();
   clear_files();
-  lv_obj_add_flag(spinner, LV_OBJ_FLAG_HIDDEN);
+  set_loading_spinner(files_cont, spinner, false);
   lv_obj_add_flag(files_cont, LV_OBJ_FLAG_HIDDEN);
 }
 

@@ -534,6 +534,23 @@ void style_embedded_tabview(lv_obj_t *tabview) {
   lv_obj_set_style_border_width(tab_btns, 0, 0);
 }
 
+void set_loading_spinner(lv_obj_t *parent, lv_obj_t *&spinner, bool loading) {
+  if (loading) {
+    if (spinner == nullptr) {
+      spinner = lv_spinner_create(parent, 1000, 60);
+      lv_obj_add_flag(spinner, LV_OBJ_FLAG_FLOATING);
+      lv_obj_set_size(spinner, scale_r(60), scale_r(60));
+      lv_obj_set_style_arc_width(spinner, scale_r(6), LV_PART_MAIN);
+      lv_obj_set_style_arc_width(spinner, scale_r(6), LV_PART_INDICATOR);
+      lv_obj_align(spinner, LV_ALIGN_CENTER, 0, 0);
+    }
+  } else if (spinner != nullptr) {
+    auto *loading_spinner = spinner;
+    spinner = nullptr;
+    lv_obj_del(loading_spinner);
+  }
+}
+
 // The base button look comes from the theme callback. This adds its label,
 // click handling, and the shared blue pressed state for text actions.
 lv_obj_t *create_text_btn(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user_data) {

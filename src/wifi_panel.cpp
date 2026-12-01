@@ -29,7 +29,7 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
   : lv_lock(l)
   , owns_cont(options.parent == nullptr)
   , cont(Theme::create_screen(options.parent))
-  , spinner(lv_spinner_create(cont, 1000, 60))
+  , spinner(nullptr)
   , wifi_table(lv_table_create(cont))
   , credential_overlay(lv_obj_create(lv_layer_top()))
   , credential_box(lv_obj_create(credential_overlay))
@@ -50,15 +50,6 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
   }
   lv_obj_set_flex_flow(cont, LV_FLEX_FLOW_COLUMN);
   lv_obj_add_flag(cont, LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_CLICKABLE);
-
-  lv_obj_add_flag(spinner, LV_OBJ_FLAG_FLOATING);
-  lv_obj_set_size(spinner, Theme::scale_r(60), Theme::scale_r(60));
-  lv_obj_set_style_arc_width(spinner, Theme::scale_r(6), LV_PART_MAIN);
-  lv_obj_set_style_arc_width(spinner, Theme::scale_r(6), LV_PART_INDICATOR);
-  lv_obj_align(spinner, LV_ALIGN_CENTER, 0, 0);
-  // The loading spinner belongs to a scan in progress. Keep its animation from
-  // invalidating the screen while the panel is not the one being looked at.
-  lv_obj_add_flag(spinner, LV_OBJ_FLAG_HIDDEN);
 
 #ifdef GUPPY_BOOTSTRAP
   refresh_btn.float_bottom_right();
@@ -143,7 +134,6 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
   lv_obj_add_event_cb(password_input, &WifiPanel::_handle_kb_input, LV_EVENT_CANCEL, this);
   lv_obj_add_event_cb(kb, &WifiPanel::_handle_kb_input, LV_EVENT_VALUE_CHANGED, this);
   lv_obj_move_background(cont);
-  lv_obj_move_foreground(spinner);
 
 #ifdef GUPPY_BOOTSTRAP
   if (footer_label != nullptr) {
@@ -186,7 +176,7 @@ void WifiPanel::foreground() {
   LOG_TRACE("wifi panel fg");
   stop_ip_poll();
   lv_obj_move_foreground(cont);
-  lv_obj_clear_flag(spinner, LV_OBJ_FLAG_HIDDEN);
+  Theme::set_loading_spinner(cont, spinner, true);
   if (!network_started) {
     // Draw the loading state first, then start WPA after this tab-click callback returns.
     if (network_start_timer == nullptr) {
@@ -412,7 +402,7 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
     lv_obj_scroll_to_y(wifi_table, 0, LV_ANIM_OFF);
     lv_obj_clear_flag(wifi_table, LV_OBJ_FLAG_HIDDEN);
     Theme::refresh_scroll(wifi_table);
-    lv_obj_add_flag(spinner, LV_OBJ_FLAG_HIDDEN);
+    Theme::set_loading_spinner(cont, spinner, false);
   } else if (event.rfind("<3>CTRL-EVENT-CONNECTED", 0) == 0) {
     if (find_current_network()) {
       connection_in_progress = false;

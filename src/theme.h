@@ -193,6 +193,8 @@ lv_obj_t *create_row(lv_obj_t *parent);
 // screen when parent is NULL), padded by gap() all round, no scrolling. The
 // caller still hides it / moves it to the background as its lifecycle needs.
 lv_obj_t *create_screen(lv_obj_t *parent);
+// Create a loading overlay when needed; deleting it also stops its animations.
+void set_loading_spinner(lv_obj_t *parent, lv_obj_t *&spinner, bool loading);
 // shared chrome for tabviews embedded inside a top-level page, such as System
 // and Settings. The parent panel owns sizing and tab padding.
 void style_embedded_tabview(lv_obj_t *tabview);
