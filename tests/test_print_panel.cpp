@@ -114,6 +114,30 @@ static lv_obj_t *find_spinner(lv_obj_t *parent) {
   }
   return nullptr;
 }
+
+static void test_refresh_spinner(PrintPanel &panel) {
+  assert(!find_spinner(panel_root));
+  const auto idle_animations = lv_anim_count_running();
+  panel.foreground();
+  auto *spinner = find_spinner(panel_root);
+  assert(spinner && lv_anim_get(spinner, nullptr));
+  const json empty_listing = {{"result", json::array()}};
+  reply_files(empty_listing);
+  assert(!find_spinner(panel_root));
+  assert(lv_anim_count_running() == idle_animations);
+
+  panel.background();
+  panel.foreground();
+  spinner = find_spinner(panel_root);
+  assert(spinner && lv_anim_get(spinner, nullptr));
+  auto stale = take("server.files.list");
+  panel.background();
+  assert(!find_spinner(panel_root));
+  assert(lv_anim_count_running() == idle_animations);
+  auto listing = empty_listing;
+  stale.callback(listing);
+  assert(requests.empty());
+}
 static lv_obj_t *find_action(lv_obj_t *parent, const char *text) {
   auto *found = find_label(parent, text, true);
   if (found != nullptr && lv_obj_is_visible(lv_obj_get_parent(found))) {
@@ -787,7 +811,7 @@ static void test_source_tabs(PrintPanel &panel) {
   while (!requests.empty()) {
     reply("server.files.metadata", metadata());
   }
-  assert(!lv_obj_is_visible(find_spinner(panel_root)));
+  assert(!find_spinner(panel_root));
 
   // A late directory reply cannot repopulate a closed or reopened browser.
   panel.handle_file_list_change(changed);
@@ -1222,6 +1246,7 @@ static void test_home_actions(MainPanel &main, lv_obj_t *tabs) {
 
 static void test_navigation(KWebSocketClient &ws, std::mutex &lock) {
   auto &main = create_navigation(ws, lock);
+  assert(!find_spinner(lv_scr_act())); // Idle Wi-Fi and file panels need no spinner animations.
   auto *tabs = navigation();
   test_home_actions(main, tabs);
   auto *buttons = lv_tabview_get_tab_btns(tabs);
@@ -1398,6 +1423,7 @@ int main(int argc, char **argv) {
   lv_obj_update_layout(lv_scr_act());
   panel_root = panel.get_container();
   requests.clear();
+  test_refresh_spinner(panel);
   panel.foreground();
   test_tile_captions(panel, status);
   test_preview_cache(panel);
