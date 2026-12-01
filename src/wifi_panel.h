@@ -2,9 +2,7 @@
 #define __WIFI_PANEL_H__
 
 #include "wpa_event.h"
-#ifdef GUPPY_BOOTSTRAP
 #include "button_container.h"
-#endif
 #include "lvgl/lvgl.h"
 #include <mutex>
 
@@ -51,6 +49,7 @@ class WifiPanel {
   void draw_table_cell(lv_event_t *event);
   void handle_ip_poll_timer();
   void handle_connection_timeout();
+  void handle_scan_timeout();
   void restart_wifi();
   void update_password_submit_state();
   void start_network();
@@ -96,6 +95,17 @@ class WifiPanel {
     panel->handle_connection_timeout();
   }
 
+  static void _handle_scan_timeout(lv_timer_t *timer) {
+    static_cast<WifiPanel *>(timer->user_data)->handle_scan_timeout();
+  }
+
+  static void _handle_ethernet_poll_timer(lv_timer_t *timer) {
+    auto *panel = static_cast<WifiPanel *>(timer->user_data);
+    if (lv_obj_is_visible(panel->cont)) {
+      panel->update_ethernet_status();
+    }
+  }
+
   static void _handle_spinner_timer(lv_timer_t *timer) {
     static_cast<WifiPanel *>(timer->user_data)->handle_spinner_timer();
   }
@@ -111,8 +121,13 @@ class WifiPanel {
   }
 
  private:
+  void stop_scan();
+  void show_scan_error(const char *message);
+
   std::mutex &lv_lock;
   WpaEvent wpa_event;
+  lv_timer_t *scan_timeout_timer = nullptr;
+  lv_timer_t *ethernet_poll_timer = nullptr;
   lv_timer_t *ip_poll_timer = nullptr;
   lv_timer_t *connection_timeout_timer = nullptr;
   lv_timer_t *connection_spinner_timer = nullptr;
@@ -120,6 +135,10 @@ class WifiPanel {
   bool owns_cont;
   lv_obj_t *cont;
   lv_obj_t *spinner;
+  lv_obj_t *ethernet_table;
+  lv_obj_t *scan_error_box;
+  lv_obj_t *scan_error_label;
+  ButtonContainer scan_retry_btn;
   lv_obj_t *wifi_table;
   lv_obj_t *credential_overlay;
   lv_obj_t *credential_box;
@@ -143,7 +162,6 @@ class WifiPanel {
   bool restart_wifi_after_connect = false;
   bool suppress_next_table_selection = false;
   bool waiting_for_ip = false;
-  bool has_ethernet = false;
   bool network_started = false;
   uint16_t connection_spinner_row = LV_TABLE_CELL_NONE;
   uint16_t connection_spinner_angle = 0;

@@ -4,9 +4,7 @@
 #include "logger.h"
 #include "theme.h"
 #include "subprocess.hpp"
-#ifdef GUPPY_BOOTSTRAP
 #include "icons.h"
-#endif
 #include "simple_dialog.h"
 
 #include <sstream>
@@ -21,15 +19,17 @@ static constexpr uint16_t ETHERNET_ROW = 0;
 static constexpr uint16_t STATUS_COL = 1;
 static constexpr uint16_t ICON_COL = 2;
 
-static uint16_t first_wifi_row(bool has_ethernet) {
-  return has_ethernet ? ETHERNET_ROW + 1 : ETHERNET_ROW;
-}
-
 WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
   : lv_lock(l)
   , owns_cont(options.parent == nullptr)
   , cont(Theme::create_screen(options.parent))
   , spinner(nullptr)
+  , ethernet_table(lv_table_create(cont))
+  , scan_error_box(Theme::create_row(cont))
+  , scan_error_label(lv_label_create(scan_error_box))
+  , scan_retry_btn(scan_error_box, Icons::REFRESH_IMG, "Retry", [](lv_event_t *event) {
+      static_cast<WifiPanel *>(lv_event_get_user_data(event))->foreground();
+    }, this)
   , wifi_table(lv_table_create(cont))
   , credential_overlay(lv_obj_create(lv_layer_top()))
   , credential_box(lv_obj_create(credential_overlay))
@@ -58,19 +58,36 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
   }
 #endif
 
+  lv_obj_set_size(scan_error_box, LV_PCT(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(scan_error_box, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(scan_error_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                       LV_FLEX_ALIGN_CENTER);
+  lv_obj_add_flag(scan_error_box, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_width(scan_error_label, 0);
+  lv_obj_set_flex_grow(scan_error_label, 1);
+  lv_label_set_long_mode(scan_error_label, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_color(scan_error_label, Theme::col(Theme::DANGER), 0);
+  scan_retry_btn.use_plain();
+  lv_obj_set_size(scan_retry_btn.get_container(), ButtonContainer::float_w(), ButtonContainer::float_w());
+  lv_obj_set_style_pad_all(scan_retry_btn.get_container(), Theme::gap(), 0);
+
+  lv_obj_set_size(ethernet_table, LV_PCT(100), LV_SIZE_CONTENT);
+  lv_obj_clear_flag(ethernet_table, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(wifi_table, LV_PCT(100), 0);
   lv_obj_set_flex_grow(wifi_table, 1);
-  lv_obj_add_flag(wifi_table, LV_OBJ_FLAG_HIDDEN);
-  lv_table_set_col_width(wifi_table, STATUS_COL, Theme::scale_w(180));
-  lv_table_set_col_width(wifi_table, ICON_COL, Theme::scale_w(55));
-  const lv_coord_t row_text_h = lv_font_get_line_height(lv_obj_get_style_text_font(wifi_table, LV_PART_ITEMS));
-  lv_obj_set_style_pad_ver(wifi_table, std::max(Theme::gap(), (Theme::touch_h() - row_text_h) / 2), LV_PART_ITEMS);
+  for (auto *table : {ethernet_table, wifi_table}) {
+    lv_obj_add_flag(table, LV_OBJ_FLAG_HIDDEN);
+    lv_table_set_col_width(table, STATUS_COL, Theme::scale_w(180));
+    lv_table_set_col_width(table, ICON_COL, Theme::scale_w(55));
+    const lv_coord_t row_text_h = lv_font_get_line_height(lv_obj_get_style_text_font(table, LV_PART_ITEMS));
+    lv_obj_set_style_pad_ver(table, std::max(Theme::gap(), (Theme::touch_h() - row_text_h) / 2), LV_PART_ITEMS);
+    lv_obj_add_event_cb(table, &WifiPanel::_handle_callback, LV_EVENT_SIZE_CHANGED, this);
+    lv_obj_add_event_cb(table, &WifiPanel::_draw_table_cell, LV_EVENT_DRAW_PART_BEGIN, this);
+  }
 
   lv_obj_add_event_cb(wifi_table, &WifiPanel::_handle_callback, LV_EVENT_PRESSED, this);
   lv_obj_add_event_cb(wifi_table, &WifiPanel::_handle_callback, LV_EVENT_VALUE_CHANGED, this);
-  lv_obj_add_event_cb(wifi_table, &WifiPanel::_handle_callback, LV_EVENT_SIZE_CHANGED, this);
   lv_obj_add_event_cb(wifi_table, &WifiPanel::_handle_callback, LV_EVENT_LONG_PRESSED, this);
-  lv_obj_add_event_cb(wifi_table, &WifiPanel::_draw_table_cell, LV_EVENT_DRAW_PART_BEGIN, this);
   lv_obj_add_event_cb(wifi_table, &WifiPanel::_draw_table_cell, LV_EVENT_DRAW_PART_END, this);
 
   Theme::manage_scroll(wifi_table);
@@ -149,6 +166,11 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
 }
 
 WifiPanel::~WifiPanel() {
+  stop_scan();
+  if (ethernet_poll_timer != nullptr) {
+    lv_timer_del(ethernet_poll_timer);
+    ethernet_poll_timer = nullptr;
+  }
   if (network_start_timer != nullptr) {
     lv_timer_del(network_start_timer);
     network_start_timer = nullptr;
@@ -174,9 +196,29 @@ WifiPanel::~WifiPanel() {
 
 void WifiPanel::foreground() {
   LOG_TRACE("wifi panel fg");
-  stop_ip_poll();
   lv_obj_move_foreground(cont);
+  update_ethernet_status();
+  if (ethernet_poll_timer == nullptr) {
+    ethernet_poll_timer = lv_timer_create(&WifiPanel::_handle_ethernet_poll_timer, 1000, this);
+  }
+  if (scan_timeout_timer != nullptr) {
+    return;
+  }
+  stop_ip_poll();
+  stop_connection_spinner();
+  wifi_name_db.clear();
+  lv_obj_add_flag(wifi_table, LV_OBJ_FLAG_HIDDEN);
+  lv_table_set_row_cnt(wifi_table, 1);
+  for (uint16_t col = 0; col < lv_table_get_col_cnt(wifi_table); ++col) {
+    lv_table_set_cell_value(wifi_table, 0, col, "");
+  }
+  lv_obj_add_flag(scan_error_box, LV_OBJ_FLAG_HIDDEN);
   Theme::set_loading_spinner(cont, spinner, true);
+  const auto timeout_sec = Config::get_instance()->get<int64_t>("/ui/wifi_scan_timeout_sec", 15);
+  const uint32_t timeout_ms = timeout_sec > 0 && timeout_sec <= UINT32_MAX / 1000
+      ? static_cast<uint32_t>(timeout_sec) * 1000 : 15000;
+  scan_timeout_timer = lv_timer_create(&WifiPanel::_handle_scan_timeout, timeout_ms, this);
+  lv_timer_set_repeat_count(scan_timeout_timer, 1);
   if (!network_started) {
     // Draw the loading state first, then start WPA after this tab-click callback returns.
     if (network_start_timer == nullptr) {
@@ -185,18 +227,29 @@ void WifiPanel::foreground() {
     }
     return;
   }
-  // WPA has started but its first scan has not completed yet. Keep the
-  // loading overlay up instead of issuing synchronous requests from a tab
-  // event if the user switches away and back quickly.
-  if (lv_obj_has_flag(wifi_table, LV_OBJ_FLAG_HIDDEN)) {
-    return;
+  // A dead supplicant can block control requests for seconds. Keep them on
+  // the WPA worker so the UI can still run the scan timeout and offer Retry.
+  wpa_event.scan();
+}
+
+void WifiPanel::stop_scan() {
+  if (scan_timeout_timer != nullptr) {
+    lv_timer_del(scan_timeout_timer);
+    scan_timeout_timer = nullptr;
   }
-  update_ethernet_status();
-  if (find_current_network()) {
-    update_connection_status_label(cur_network);
-    start_ip_poll();
-  }
-  wpa_event.send_command("SCAN");
+  Theme::set_loading_spinner(cont, spinner, false);
+}
+
+void WifiPanel::show_scan_error(const char *message) {
+  stop_scan();
+  lv_label_set_text(scan_error_label, message);
+  lv_obj_clear_flag(scan_error_box, LV_OBJ_FLAG_HIDDEN);
+}
+
+void WifiPanel::handle_scan_timeout() {
+  scan_timeout_timer = nullptr;
+  LOG_ERROR("Wi-Fi scan timed out");
+  show_scan_error("Wi-Fi scan timed out. Please try again.");
 }
 
 void WifiPanel::start_network() {
@@ -260,11 +313,12 @@ void WifiPanel::handle_callback(lv_event_t *e) {
   }
 
   if (code == LV_EVENT_SIZE_CHANGED) {
-    const lv_coord_t ssid_w = lv_obj_get_content_width(wifi_table) -
-        lv_table_get_col_width(wifi_table, STATUS_COL) -
-        lv_table_get_col_width(wifi_table, ICON_COL);
+    auto *table = lv_event_get_target(e);
+    const lv_coord_t ssid_w = lv_obj_get_content_width(table) -
+        lv_table_get_col_width(table, STATUS_COL) -
+        lv_table_get_col_width(table, ICON_COL);
     if (ssid_w > 0) {
-      lv_table_set_col_width(wifi_table, 0, ssid_w);
+      lv_table_set_col_width(table, 0, ssid_w);
     }
     return;
   }
@@ -278,7 +332,7 @@ void WifiPanel::handle_callback(lv_event_t *e) {
       return;
     }
     selected_network = lv_table_get_cell_value(wifi_table, row, 0);
-    if ((has_ethernet && row == ETHERNET_ROW) || selected_network == "No networks found") {
+    if (selected_network == "No networks found") {
       return;
     }
   }
@@ -356,9 +410,16 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
       return;
     }
     LOG_TRACE("got scan result event");
-    std::istringstream f(wpa_event.send_command("SCAN_RESULTS"));
+    const auto results = wpa_event.send_command("SCAN_RESULTS");
+    if (results.rfind("bssid", 0) != 0) {
+      std::lock_guard<std::mutex> lock(lv_lock);
+      if (scan_timeout_timer != nullptr) {
+        show_scan_error("Could not read Wi-Fi scan results. Please try again.");
+      }
+      return;
+    }
+    std::istringstream f(results);
     std::string line;
-    wifi_name_db.clear();
     uint32_t index;
 
     bool has_current = find_current_network();
@@ -367,8 +428,8 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
     }
 
     std::lock_guard<std::mutex> lock(lv_lock);
-    update_ethernet_status();
-    index = first_wifi_row(has_ethernet);
+    wifi_name_db.clear();
+    index = 0;
     while (std::getline(f, line)) {
       if (line.rfind("bss", 0) == 0) {
 	      continue;
@@ -398,11 +459,18 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
     }
     else if (has_current) {
       update_connection_status_label(cur_network);
+      start_ip_poll();
     }
     lv_obj_scroll_to_y(wifi_table, 0, LV_ANIM_OFF);
     lv_obj_clear_flag(wifi_table, LV_OBJ_FLAG_HIDDEN);
     Theme::refresh_scroll(wifi_table);
-    Theme::set_loading_spinner(cont, spinner, false);
+    stop_scan();
+    lv_obj_add_flag(scan_error_box, LV_OBJ_FLAG_HIDDEN);
+  } else if (event.rfind("<3>CTRL-EVENT-SCAN-FAILED", 0) == 0) {
+    std::lock_guard<std::mutex> lock(lv_lock);
+    if (scan_timeout_timer != nullptr) {
+      show_scan_error("Wi-Fi scan failed. Please try again.");
+    }
   } else if (event.rfind("<3>CTRL-EVENT-CONNECTED", 0) == 0) {
     if (find_current_network()) {
       connection_in_progress = false;
@@ -429,7 +497,6 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
       }
 
       std::lock_guard<std::mutex> lock(lv_lock);
-      update_ethernet_status();
       update_connection_status_label(cur_network);
       start_ip_poll();
     } else {
@@ -515,7 +582,7 @@ void WifiPanel::update_connection_status_label(const std::string &network_name) 
 
 void WifiPanel::update_ethernet_status() {
   std::string ip;
-  has_ethernet = false;
+  bool has_ethernet = false;
   for (const auto &iface : KUtils::get_interfaces()) {
     if (!iface.empty() && iface[0] == 'e') {
       has_ethernet = true;
@@ -527,18 +594,23 @@ void WifiPanel::update_ethernet_status() {
     }
   }
   if (!has_ethernet) {
+    lv_obj_add_flag(ethernet_table, LV_OBJ_FLAG_HIDDEN);
     return;
   }
-  lv_table_set_cell_value(wifi_table, ETHERNET_ROW, 0, "Ethernet");
-  lv_table_set_cell_value(wifi_table, ETHERNET_ROW, STATUS_COL,
-                          ip.empty() ? "Not connected" : ip.c_str());
-  lv_table_set_cell_value(wifi_table, ETHERNET_ROW, ICON_COL, "");
+  const char *status = ip.empty() ? "Not connected" : ip.c_str();
+  if (!lv_obj_has_flag(ethernet_table, LV_OBJ_FLAG_HIDDEN) &&
+      std::strcmp(lv_table_get_cell_value(ethernet_table, ETHERNET_ROW, STATUS_COL), status) == 0) {
+    return;
+  }
+  lv_table_set_cell_value(ethernet_table, ETHERNET_ROW, 0, "Ethernet");
+  lv_table_set_cell_value(ethernet_table, ETHERNET_ROW, STATUS_COL, status);
+  lv_table_set_cell_value(ethernet_table, ETHERNET_ROW, ICON_COL, "");
+  lv_obj_clear_flag(ethernet_table, LV_OBJ_FLAG_HIDDEN);
 }
 
 void WifiPanel::set_network_status(const std::string &network_name,
                                    const std::string &status, const char *icon) {
-  for (uint16_t row = first_wifi_row(has_ethernet);
-       row < lv_table_get_row_cnt(wifi_table); ++row) {
+  for (uint16_t row = 0; row < lv_table_get_row_cnt(wifi_table); ++row) {
     if (network_name == lv_table_get_cell_value(wifi_table, row, 0)) {
       if (row == connection_spinner_row && !status.empty()) {
         stop_connection_spinner();
@@ -551,8 +623,7 @@ void WifiPanel::set_network_status(const std::string &network_name,
 }
 
 void WifiPanel::show_connecting_status(const std::string &network_name) {
-  for (uint16_t row = first_wifi_row(has_ethernet);
-       row < lv_table_get_row_cnt(wifi_table); ++row) {
+  for (uint16_t row = 0; row < lv_table_get_row_cnt(wifi_table); ++row) {
     if (network_name == lv_table_get_cell_value(wifi_table, row, 0)) {
       lv_table_set_cell_value(wifi_table, row, STATUS_COL, "");
       lv_table_set_cell_value(wifi_table, row, ICON_COL, "");

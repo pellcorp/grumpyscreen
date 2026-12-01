@@ -17,6 +17,7 @@ class WpaEvent : private hv::EventLoopThread {
   void start();
   void stop();
   void reconnect();
+  void scan();
 
   void register_callback(const std::string &name, std::function<void(const std::string&)>);
   void init_wpa();

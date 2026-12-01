@@ -40,6 +40,10 @@ void WpaEvent::stop() {
   hv::EventLoopThread::stop(true);
 }
 
+void WpaEvent::scan() {
+  loop()->queueInLoop([this]() { send_command("SCAN"); });
+}
+
 void WpaEvent::reconnect() {
   if (!isRunning()) {
     return;
