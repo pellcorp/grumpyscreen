@@ -154,7 +154,7 @@ AOBJS 			= $(ASRCS:.S=$(OBJEXT))
 COBJS 			= $(CSRCS:.c=$(OBJEXT))
 
 MAINOBJ 		= $(MAINSRC:.cpp=$(OBJEXT))
-DEPS                    = $(addprefix $(BUILD_OBJ_DIR)/, $(patsubst %.o, %.d, $(MAINOBJ)))
+DEPS                    = $(addprefix $(BUILD_OBJ_DIR)/, $(patsubst %.o, %.d, $(MAINOBJ) $(COBJS)))
 
 OBJS 			= $(AOBJS) $(COBJS) $(MAINOBJ)
 TARGET 			= $(addprefix $(BUILD_OBJ_DIR)/, $(patsubst ./%, %, $(OBJS)))
@@ -178,7 +178,7 @@ DEFINES				+= -D GUPPY_SDL -D USE_SDL=1
 # a resolution no board ships yet; without it the window is the panel the build
 # is for.
 ifdef SDL_RES
-DEFINES				+= -D SDL_HOR_RES=$(word 1,$(subst x, ,$(SDL_RES))) -D SDL_VER_RES=$(word 2,$(subst x, ,$(SDL_RES)))
+DEFINES				+= -D GUPPY_CUSTOM_SCREEN -D SDL_HOR_RES=$(word 1,$(subst x, ,$(SDL_RES))) -D SDL_VER_RES=$(word 2,$(subst x, ,$(SDL_RES)))
 else ifdef GUPPY_SMALL_SCREEN
 DEFINES				+= -D SDL_HOR_RES=480 -D SDL_VER_RES=272
 else
@@ -285,10 +285,11 @@ test-print-panel: libhv.a wpaclient $(MMU_TEST_OBJS)
 	$(BUILD_DIR)/test_print_panel --small
 
 .PHONY: test-wifi-panel
+# Wi-Fi font sizes are selected at compile time. Run a separate
+# GUPPY_SMALL_SCREEN=true build to exercise the small-screen variant.
 test-wifi-panel: libhv.a wpaclient $(MMU_TEST_OBJS)
 	@$(CXX) -std=c++17 -I./src $(INC) $(DEFINES) tests/test_wifi_panel.cpp $(filter-out $(BUILD_OBJ_DIR)/src/wpa_event.o $(BUILD_OBJ_DIR)/src/net_utils.o,$(MMU_TEST_OBJS)) $(LDFLAGS) $(LDLIBS) -o $(BUILD_DIR)/test_wifi_panel
 	$(BUILD_DIR)/test_wifi_panel
-	$(BUILD_DIR)/test_wifi_panel --small
 
 test: libhv.a test-console-font test-notification-banner test-mmu-lifecycle test-prompt-panel test-print-panel test-wifi-panel
 	@mkdir -p $(BUILD_DIR)

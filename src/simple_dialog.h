@@ -9,6 +9,7 @@ typedef void (*simple_dialog_result_cb_t)(lv_obj_t *mbox, uint32_t button_idx, v
 
 struct SimpleDialogOptions {
     const char **buttons = nullptr;
+    const lv_font_t *body_font = nullptr;
     bool error = false;
     bool auto_close = true;
     bool with_overlay = true;
@@ -168,8 +169,9 @@ static inline lv_obj_t * create_configurable_dialog(lv_obj_t * parent,
     // a different box width and the widest ask wins.
     const lv_coord_t box_max_w = std::min(Theme::popout_w(), Theme::scale_w(400));
     const lv_coord_t banner_pad = 2 * Theme::popout_pad();
+    const lv_font_t *body_font = options.body_font != nullptr ? options.body_font : Theme::scale_font(16);
     lv_point_t text_size, title_size;
-    lv_txt_get_size(&text_size, message, Theme::scale_font(16), 0, 0, box_max_w - 2 * text_pad, LV_TEXT_FLAG_NONE);
+    lv_txt_get_size(&text_size, message, body_font, 0, 0, box_max_w - 2 * text_pad, LV_TEXT_FLAG_NONE);
     lv_txt_get_size(&title_size, title, Theme::scale_font(18), 0, 0, box_max_w - banner_pad, LV_TEXT_FLAG_NONE);
 
     // Every key in a button matrix is the same width, so the widest label sets
@@ -238,7 +240,7 @@ static inline lv_obj_t * create_configurable_dialog(lv_obj_t * parent,
     // size: the text scales, so the box follows it at any resolution and for
     // any amount of text.
     lv_obj_set_size(mbox, box_w, LV_SIZE_CONTENT);
-    lv_obj_set_style_text_font(mbox, Theme::scale_font(16), LV_STATE_DEFAULT);
+    lv_obj_set_style_text_font(mbox, body_font, LV_STATE_DEFAULT);
 
     return mbox;
 }

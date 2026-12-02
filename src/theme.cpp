@@ -92,11 +92,29 @@ const lv_font_t *scale_font(int px) {
 #endif
   struct F { int size; const lv_font_t *font; };
   static const F fonts[] = {
-    {12, &lv_font_montserrat_12}, {14, &lv_font_montserrat_14},
-    {16, &lv_font_montserrat_16}, {18, &lv_font_montserrat_18},
-    {20, &lv_font_montserrat_20}, {22, &lv_font_montserrat_22},
-#if LV_FONT_MONTSERRAT_24  // the small-screen build leaves the big sizes out of flash
-    {24, &lv_font_montserrat_24}, {26, &lv_font_montserrat_26},
+#if LV_FONT_MONTSERRAT_12
+    {12, &lv_font_montserrat_12},
+#endif
+#if LV_FONT_MONTSERRAT_14
+    {14, &lv_font_montserrat_14},
+#endif
+    {16, &lv_font_montserrat_16},
+#if LV_FONT_MONTSERRAT_18
+    {18, &lv_font_montserrat_18},
+#endif
+#if LV_FONT_MONTSERRAT_20
+    {20, &lv_font_montserrat_20},
+#endif
+#if LV_FONT_MONTSERRAT_22
+    {22, &lv_font_montserrat_22},
+#endif
+#if LV_FONT_MONTSERRAT_24
+    {24, &lv_font_montserrat_24},
+#endif
+#if LV_FONT_MONTSERRAT_26
+    {26, &lv_font_montserrat_26},
+#endif
+#if LV_FONT_MONTSERRAT_28
     {28, &lv_font_montserrat_28},
 #endif
   };

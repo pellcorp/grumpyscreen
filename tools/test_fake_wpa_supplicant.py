@@ -8,6 +8,8 @@ import tempfile
 import time
 import unittest
 
+import fake_wpa_supplicant as wpa
+
 
 SUPPLICANT = Path(__file__).with_name("fake_wpa_supplicant.py")
 
@@ -58,6 +60,7 @@ class WifiScanModeTests(unittest.TestCase):
             results = command.recv(4096)
             self.assertTrue(results.startswith(b"bssid / frequency"))
             self.assertIn(b"HomeNet", results)
+            self.assertIn(br"\xd0\xa5\xd0\xbe\xd1\x80\xd0\xb8\xd0\xb7\xd0\xbe\xd0\xbd\xd1\x82", results)
 
     def test_no_results_accepts_scans_without_completion_or_error(self):
         with self.supplicant("no-results") as (command, monitor, log):
@@ -89,6 +92,34 @@ class WifiScanModeTests(unittest.TestCase):
                 monitor.recv(4096)
             log.seek(0)
             self.assertIn("withholding SCAN reply and scan events", log.read())
+
+
+class SsidTests(unittest.TestCase):
+    def setUp(self):
+        wpa.reset()
+
+    def test_scan_results_escape_utf8_bytes(self):
+        original = wpa.ACCESS_POINTS
+        try:
+            wpa.ACCESS_POINTS = [("Хоризонт", -42), ('A"B\\C', -50)]
+            results = wpa.scan_results()
+            self.assertIn(r"\xd0\xa5\xd0\xbe\xd1\x80\xd0\xb8\xd0\xb7\xd0\xbe\xd0\xbd\xd1\x82", results)
+            self.assertIn(r'A\"B\\C', results)
+        finally:
+            wpa.ACCESS_POINTS = original
+
+    def test_hex_ssid_round_trips_through_saved_networks(self):
+        nid = wpa.handle("ADD_NETWORK", None)
+        for ssid in ["Хоризонт", "Café", 'A"B\\C', r"\xd0\xa5", "A\x00B", "\udcff"]:
+            raw = ssid.encode("utf-8", errors="surrogateescape")
+            self.assertEqual(wpa.handle(f"SET_NETWORK {nid} ssid {raw.hex()}", None), "OK")
+            self.assertEqual(wpa.networks[int(nid)]["ssid"], ssid)
+            self.assertIn(wpa.ssid_text(ssid), wpa.handle("LIST_NETWORKS", None))
+
+    def test_invalid_ssid_hex_is_rejected(self):
+        nid = wpa.handle("ADD_NETWORK", None)
+        for value in ["abc", "zz", "00 11", "ff" * 33]:
+            self.assertEqual(wpa.handle(f"SET_NETWORK {nid} ssid {value}", None), "FAIL")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,13 @@ extern "C" uint32_t custom_tick_get() { return 0; }
 namespace Theme {
 int scale_r(int px) { return px; }
 // Use a font distinct from LV_FONT_DEFAULT to catch unscaled overlay text.
-const lv_font_t *scale_font(int) { return &lv_font_montserrat_20; }
+const lv_font_t *scale_font(int) {
+#ifdef GUPPY_SMALL_SCREEN
+  return &lv_font_montserrat_18;
+#else
+  return &lv_font_montserrat_20;
+#endif
+}
 lv_color_t col(Colour colour) { return lv_color_hex(0x101010 * (int(colour) + 1)); }
 }
 

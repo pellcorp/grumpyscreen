@@ -46,7 +46,7 @@ FLAKY_SSID = "Neighbour"
 ACCESS_POINTS = [("HomeNet", -42), ("Workshop_5G", -55), ("PrinterFarm", -63),
                  ("Neighbour", -71), ("Cafe Free WiFi", -80), ("Garage_IoT", -58),
                  ("Voron-2.4", -66), ("Guest", -74), ("Upstairs_Office", -77),
-                 ("BT-Hub-9F2A", -83)]
+                 ("BT-Hub-9F2A", -83), ("Хоризонт", -61)]
 
 networks = {}
 START = {"ssid": "HomeNet", "known": []}
@@ -64,6 +64,13 @@ def reset():
 
 attached = set()
 sock = None
+
+
+def ssid_text(ssid):
+    # Match wpa_supplicant's printf_encode, including UTF-8 byte escapes.
+    escapes = {34: r'\"', 92: r'\\', 27: r'\e', 10: r'\n', 13: r'\r', 9: r'\t'}
+    return "".join(escapes.get(byte, chr(byte) if 32 <= byte <= 126 else r"\x%02x" % byte)
+                   for byte in ssid.encode("utf-8", errors="surrogateescape"))
 
 
 def send_event(msg):
@@ -99,7 +106,7 @@ def connect(nid):
     if FAIL["mode"]:
         net["current"] = False
         for text in FAIL_EVENTS[FAIL["mode"]]:
-            send_event("<3>" + text % {"id": nid, "ssid": ssid, "bssid": bssid(ssid)})
+            send_event("<3>" + text % {"id": nid, "ssid": ssid_text(ssid), "bssid": bssid(ssid)})
         return
     is_open = ssid == OPEN_SSID
     if is_open != (net.get("key_mgmt") == "NONE") or ssid not in [a for a, _s in ACCESS_POINTS]:
@@ -110,7 +117,7 @@ def connect(nid):
     if not is_open and psk != PASSWORD:
         net["current"] = False
         send_event('<3>CTRL-EVENT-SSID-TEMP-DISABLED id=%d ssid="%s" auth_failures=1 '
-                   "duration=10 reason=WRONG_KEY" % (nid, ssid))
+                   "duration=10 reason=WRONG_KEY" % (nid, ssid_text(ssid)))
         send_event("<3>CTRL-EVENT-DISCONNECTED bssid=%s reason=15" % bssid(ssid))
         return
     for other in networks.values():
@@ -128,7 +135,7 @@ def scan_results():
         drift = random.randint(-4, 4)  # the list reorders between scans
         flags = "[ESS]" if ssid == OPEN_SSID else "[WPA2-PSK-CCMP][ESS]"
         freq = 5180 if "5G" in ssid else 2412
-        rows.append("%s\t%d\t%d\t%s\t%s" % (bssid(ssid), freq, signal + drift, flags, ssid))
+        rows.append("%s\t%d\t%d\t%s\t%s" % (bssid(ssid), freq, signal + drift, flags, ssid_text(ssid)))
     return "\n".join(rows) + "\n"
 
 
@@ -157,7 +164,7 @@ def handle(cmd, addr):
     if cmd == "LIST_NETWORKS":
         rows = ["network id / ssid / bssid / flags"]
         for nid, n in networks.items():
-            rows.append("%d\t%s\tany\t%s" % (nid, n["ssid"], "[CURRENT]" if n["current"] else ""))
+            rows.append("%d\t%s\tany\t%s" % (nid, ssid_text(n["ssid"]), "[CURRENT]" if n["current"] else ""))
         return "\n".join(rows) + "\n"
     if cmd == "ADD_NETWORK":
         nid = max(networks, default=-1) + 1
@@ -179,7 +186,15 @@ def handle(cmd, addr):
             else:
                 return "FAIL"
         elif field == "ssid":
-            networks[nid]["ssid"] = raw.strip('"')
+            if raw.startswith('"') and raw.endswith('"') and len(raw) > 1:
+                ssid = raw[1:-1]  # WPA's quoted form is literal, without unescaping.
+            else:
+                if len(raw) % 2 or any(c not in "0123456789abcdefABCDEF" for c in raw):
+                    return "FAIL"
+                ssid = bytes.fromhex(raw).decode("utf-8", errors="surrogateescape")
+            if not 1 <= len(ssid.encode("utf-8", errors="surrogateescape")) <= 32:
+                return "FAIL"
+            networks[nid]["ssid"] = ssid
         elif field == "key_mgmt":
             networks[nid]["key_mgmt"] = raw
         return "OK"
@@ -218,7 +233,7 @@ def handle(cmd, addr):
         return ("bssid=%s\nfreq=2412\nssid=%s\nid=0\nmode=station\n"
                 "pairwise_cipher=CCMP\ngroup_cipher=CCMP\nkey_mgmt=WPA2-PSK\n"
                 "wpa_state=COMPLETED\nip_address=192.168.1.148\n"
-                "address=aa:bb:cc:dd:ee:ff\n" % (bssid(cur["ssid"]), cur["ssid"]))
+                "address=aa:bb:cc:dd:ee:ff\n" % (bssid(cur["ssid"]), ssid_text(cur["ssid"])))
     return "UNKNOWN COMMAND"
 
 

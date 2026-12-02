@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <vector>
 
 struct WifiPanelOptions {
   lv_obj_t *parent = nullptr;
@@ -156,6 +157,8 @@ class WifiPanel {
   std::string cur_network;
   std::map<std::string, std::string> list_networks;
   std::map<std::string, int> wifi_name_db;
+  // WPA's escaped SSIDs in table order; labels are display text, not identity.
+  std::vector<std::string> wifi_networks;
   bool entering_password = false;
   bool credential_connecting = false;
   bool connection_in_progress = false;
