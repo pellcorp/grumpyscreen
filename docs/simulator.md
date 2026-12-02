@@ -80,6 +80,23 @@ Useful `SIM_ARGS` flags (`python3 tools/fake_moonraker.py --help` lists all):
 
 `fake_wpa_supplicant.py` starts joined to `HomeNet`; every secured network's password is `printer123`. `--fail wrong-key|assoc-reject|not-found` makes connects fail, `--known "SSID:psk"` seeds a saved network.
 
+The Network tab decodes WPA's escaped UTF-8 names for display and keeps the
+original SSID bytes when selecting or connecting. Non-text SSIDs keep their
+escaped display form. Cyrillic fallback glyphs are applied only to Wi-Fi
+network names in the list, connection title and delete confirmation: sizes
+12/16/18 on small screens and 20/26/28 on normal screens. Each build includes
+only its three Cyrillic font sizes. Other scripts still need matching font
+glyphs. Regenerate these assets with `python3 tools/make_ui_fonts.py`
+(`lv_font_conv@1.5.3`), using the Montserrat Medium TTF in the LVGL submodule.
+The generated files record its SHA256; `assets/LICENSE-Montserrat.txt` contains
+the font licence. The normal application build needs no font converter.
+
+Ordinary UI fonts are also selected per build: 12/14/16/18/22 for small
+printers and 16/20/24/26/28 for normal printers. The 16px normal-screen font
+is used by the compact print-card footer. Android and simulator builds with
+an explicit `SDL_RES` keep the full 12–28px range for other display sizes.
+The fixed 14px console font is shared by both printer sizes.
+
 ### Wi-Fi scan timeouts
 
 To reproduce a scan that silently stops completing:

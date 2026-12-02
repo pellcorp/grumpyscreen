@@ -59,9 +59,9 @@ int scale_h(int px);
 // squares and circles follow the tighter axis so they stay round
 int scale_r(int px);
 
-// snap to the smallest enabled montserrat (12..28) that fits the scaled size.
-// At 480x272 every lookup returns px unchanged; at 800x480 12/14/16/18 land on
-// 20/24/26/28, so the size hierarchy survives the trip.
+// Snap to the smallest enabled Montserrat that fits the scaled size.
+// Small printers carry 12/14/16/18/22; normal printers carry 16/20/24/26/28.
+// At 800x480, 10/12/14/16/18 map to 16/20/24/26/28.
 const lv_font_t *scale_font(int px);
 
 // the one spacing token: screen edges, headers, rows, cards. Also the default

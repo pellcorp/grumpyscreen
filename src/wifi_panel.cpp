@@ -1,3 +1,8 @@
+extern "C" {
+#include "wpa_supplicant/src/utils/includes.h"
+#include "wpa_supplicant/src/utils/common.h"
+}
+
 #include "wifi_panel.h"
 #include "config.h"
 #include "utils.h"
@@ -14,6 +19,103 @@
 #include <cstring>
 
 namespace sp = subprocess;
+
+#ifdef GUPPY_SMALL_SCREEN
+LV_FONT_DECLARE(montserrat_extended_12);
+LV_FONT_DECLARE(montserrat_extended_16);
+LV_FONT_DECLARE(montserrat_extended_18);
+#else
+LV_FONT_DECLARE(montserrat_extended_20);
+LV_FONT_DECLARE(montserrat_extended_26);
+LV_FONT_DECLARE(montserrat_extended_28);
+#endif
+
+namespace {
+
+const lv_font_t *ssid_font(int px) {
+  const auto *base = Theme::scale_font(px);
+  const auto extend = [](const lv_font_t &font, const lv_font_t &fallback) {
+    auto extended = font;
+    extended.fallback = &fallback;
+    return extended;
+  };
+  struct Font { const lv_font_t *base; lv_font_t extended; };
+  // Only the network list, connection title and delete message need Cyrillic.
+  // Keep the original metrics, symbols and ASCII kerning for each font.
+  static const Font fonts[] = {
+#ifdef GUPPY_SMALL_SCREEN
+    {&lv_font_montserrat_12, extend(lv_font_montserrat_12, montserrat_extended_12)},
+    {&lv_font_montserrat_16, extend(lv_font_montserrat_16, montserrat_extended_16)},
+    {&lv_font_montserrat_18, extend(lv_font_montserrat_18, montserrat_extended_18)},
+#else
+    {&lv_font_montserrat_20, extend(lv_font_montserrat_20, montserrat_extended_20)},
+    {&lv_font_montserrat_26, extend(lv_font_montserrat_26, montserrat_extended_26)},
+    {&lv_font_montserrat_28, extend(lv_font_montserrat_28, montserrat_extended_28)},
+#endif
+  };
+  for (const auto &font : fonts) {
+    if (font.base == base) {
+      return &font.extended;
+    }
+  }
+  return base;
+}
+
+std::string ssid_bytes(const std::string &encoded) {
+  std::vector<unsigned char> bytes(encoded.size() + 1);
+  const size_t length = printf_decode(bytes.data(), bytes.size(), encoded.c_str());
+  return std::string(reinterpret_cast<const char *>(bytes.data()), length);
+}
+
+std::string ssid_label(const std::string &encoded) {
+  const auto text = ssid_bytes(encoded);
+  // SSIDs are arbitrary bytes. Keep their escaped form if they contain control
+  // characters or invalid UTF-8, so LVGL cannot truncate or misread the name.
+  for (size_t i = 0; i < text.size();) {
+    const unsigned char first = text[i++];
+    uint32_t codepoint = first;
+    unsigned int remaining = 0;
+    uint32_t minimum = 0;
+    if (first >= 0xC2 && first <= 0xDF) {
+      codepoint = first & 0x1F;
+      remaining = 1;
+      minimum = 0x80;
+    } else if (first >= 0xE0 && first <= 0xEF) {
+      codepoint = first & 0x0F;
+      remaining = 2;
+      minimum = 0x800;
+    } else if (first >= 0xF0 && first <= 0xF4) {
+      codepoint = first & 0x07;
+      remaining = 3;
+      minimum = 0x10000;
+    } else if (first >= 0x80) {
+      return encoded;
+    }
+    while (remaining > 0) {
+      if (i == text.size() || (static_cast<unsigned char>(text[i]) & 0xC0) != 0x80) {
+        return encoded;
+      }
+      codepoint = (codepoint << 6) | (text[i++] & 0x3F);
+      --remaining;
+    }
+    if (codepoint < minimum || codepoint > 0x10FFFF ||
+        (codepoint >= 0xD800 && codepoint <= 0xDFFF) ||
+        codepoint < 0x20 || (codepoint >= 0x7F && codepoint <= 0x9F)) {
+      return encoded;
+    }
+  }
+  return text;
+}
+
+std::string ssid_hex(const std::string &encoded) {
+  std::string hex;
+  for (unsigned char byte : ssid_bytes(encoded)) {
+    hex += fmt::format("{:02x}", byte);
+  }
+  return hex;
+}
+
+}  // namespace
 
 static constexpr uint16_t ETHERNET_ROW = 0;
 static constexpr uint16_t STATUS_COL = 1;
@@ -75,6 +177,7 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
   lv_obj_clear_flag(ethernet_table, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(wifi_table, LV_PCT(100), 0);
   lv_obj_set_flex_grow(wifi_table, 1);
+  lv_obj_set_style_text_font(wifi_table, ssid_font(12), LV_PART_ITEMS);
   for (auto *table : {ethernet_table, wifi_table}) {
     lv_obj_add_flag(table, LV_OBJ_FLAG_HIDDEN);
     lv_table_set_col_width(table, STATUS_COL, Theme::scale_w(180));
@@ -109,7 +212,7 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
 
   lv_obj_set_width(credential_title, LV_PCT(100));
   lv_obj_set_style_text_align(credential_title, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(credential_title, Theme::scale_font(18), 0);
+  lv_obj_set_style_text_font(credential_title, ssid_font(18), 0);
 
   lv_obj_set_width(credential_status, LV_PCT(100));
   lv_obj_set_style_text_align(credential_status, LV_TEXT_ALIGN_CENTER, 0);
@@ -207,6 +310,7 @@ void WifiPanel::foreground() {
   stop_ip_poll();
   stop_connection_spinner();
   wifi_name_db.clear();
+  wifi_networks.clear();
   lv_obj_add_flag(wifi_table, LV_OBJ_FLAG_HIDDEN);
   lv_table_set_row_cnt(wifi_table, 1);
   for (uint16_t col = 0; col < lv_table_get_col_cnt(wifi_table); ++col) {
@@ -277,7 +381,7 @@ void WifiPanel::handle_refresh_btn(lv_event_t *e) {
 
 void WifiPanel::remove_network(uint32_t btn_idx) {
   if (btn_idx == 0) {  // OK
-    LOG_INFO("Removing network {}", selected_network);
+    LOG_INFO("Removing network {}", ssid_label(selected_network));
     const auto network = list_networks.find(selected_network);
     if (network == list_networks.end()) {
       return;
@@ -331,10 +435,10 @@ void WifiPanel::handle_callback(lv_event_t *e) {
     if (row == LV_TABLE_CELL_NONE || col == LV_TABLE_CELL_NONE) {
       return;
     }
-    selected_network = lv_table_get_cell_value(wifi_table, row, 0);
-    if (selected_network == "No networks found") {
+    if (row >= wifi_networks.size()) {
       return;
     }
+    selected_network = wifi_networks[row];
   }
 
   if (code == LV_EVENT_VALUE_CHANGED) {
@@ -345,7 +449,7 @@ void WifiPanel::handle_callback(lv_event_t *e) {
 
     // we need to reload the current network so we have the right state to compare
     if (find_current_network()) {
-      LOG_TRACE("handle callback - current network {}", cur_network);
+      LOG_TRACE("handle callback - current network {}", ssid_label(cur_network));
     }
 
     if (!list_networks.count(selected_network)) {
@@ -391,7 +495,8 @@ void WifiPanel::handle_callback(lv_event_t *e) {
       opts.highlighted_button_idx = 0;  // deleting is the destructive choice
       opts.result_cb = _remove_network;
       opts.user_data = this;
-      create_configurable_dialog(lv_layer_top(), "Forget network", fmt::format("Delete {}?", selected_network).c_str(), opts);
+      opts.body_font = ssid_font(16);
+      create_configurable_dialog(lv_layer_top(), "Forget network", fmt::format("Delete {}?", ssid_label(selected_network)).c_str(), opts);
     } else {
       stop_ip_poll();
       restart_wifi_after_connect = cur_network != selected_network;
@@ -424,11 +529,12 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
 
     bool has_current = find_current_network();
     if (has_current) {
-      LOG_TRACE("handle wpa event scan results - current network {}", cur_network);
+      LOG_TRACE("handle wpa event scan results - current network {}", ssid_label(cur_network));
     }
 
     std::lock_guard<std::mutex> lock(lv_lock);
     wifi_name_db.clear();
+    wifi_networks.clear();
     index = 0;
     while (std::getline(f, line)) {
       if (line.rfind("bss", 0) == 0) {
@@ -440,7 +546,8 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
       if (wifi_parts.size() == 5) {
         auto inserted = wifi_name_db.insert({wifi_parts[4], std::stoi(wifi_parts[2])});
         if (inserted.second) {
-          lv_table_set_cell_value(wifi_table, index, 0, wifi_parts[4].c_str());
+          wifi_networks.push_back(wifi_parts[4]);
+          lv_table_set_cell_value(wifi_table, index, 0, ssid_label(wifi_parts[4]).c_str());
           lv_table_set_cell_value(wifi_table, index, STATUS_COL, "");
           lv_table_set_cell_value(wifi_table, index, ICON_COL, LV_SYMBOL_WIFI);
           index++;
@@ -474,7 +581,7 @@ void WifiPanel::handle_wpa_event(const std::string &event) {
   } else if (event.rfind("<3>CTRL-EVENT-CONNECTED", 0) == 0) {
     if (find_current_network()) {
       connection_in_progress = false;
-      LOG_TRACE("handle wpa event connected - current network {}", cur_network);
+      LOG_TRACE("handle wpa event connected - current network {}", ssid_label(cur_network));
 
       const bool credential_connection_succeeded =
           entering_password && !pending_network_id.empty() && cur_network == selected_network;
@@ -610,8 +717,8 @@ void WifiPanel::update_ethernet_status() {
 
 void WifiPanel::set_network_status(const std::string &network_name,
                                    const std::string &status, const char *icon) {
-  for (uint16_t row = 0; row < lv_table_get_row_cnt(wifi_table); ++row) {
-    if (network_name == lv_table_get_cell_value(wifi_table, row, 0)) {
+  for (uint16_t row = 0; row < wifi_networks.size(); ++row) {
+    if (network_name == wifi_networks[row]) {
       if (row == connection_spinner_row && !status.empty()) {
         stop_connection_spinner();
       }
@@ -623,8 +730,8 @@ void WifiPanel::set_network_status(const std::string &network_name,
 }
 
 void WifiPanel::show_connecting_status(const std::string &network_name) {
-  for (uint16_t row = 0; row < lv_table_get_row_cnt(wifi_table); ++row) {
-    if (network_name == lv_table_get_cell_value(wifi_table, row, 0)) {
+  for (uint16_t row = 0; row < wifi_networks.size(); ++row) {
+    if (network_name == wifi_networks[row]) {
       lv_table_set_cell_value(wifi_table, row, STATUS_COL, "");
       lv_table_set_cell_value(wifi_table, row, ICON_COL, "");
       if (connection_spinner_row == row && connection_spinner_timer != nullptr) {
@@ -788,7 +895,9 @@ bool WifiPanel::connect(const char *password) {
     const auto command_ok = [this](const std::string &command) {
       return wpa_event.send_command(command).rfind("OK", 0) == 0;
     };
-    return command_ok(fmt::format("SET_NETWORK {} ssid {:?}", pending_network_id, selected_network)) &&
+    // Hex preserves the SSID's exact bytes; quoted strings do not decode WPA's
+    // escapes and fmt's debug quoting would double literal backslashes.
+    return command_ok(fmt::format("SET_NETWORK {} ssid {}", pending_network_id, ssid_hex(selected_network))) &&
            command_ok(fmt::format("SET_NETWORK {} psk {:?}", pending_network_id, password)) &&
            command_ok(fmt::format("ENABLE_NETWORK {}", pending_network_id)) &&
            command_ok(fmt::format("SELECT_NETWORK {}", pending_network_id));
@@ -803,7 +912,7 @@ void WifiPanel::show_password_dialog() {
   entering_password = true;
   credential_connecting = false;
   connection_in_progress = false;
-  lv_label_set_text(credential_title, fmt::format("Connect to {}", selected_network).c_str());
+  lv_label_set_text(credential_title, fmt::format("Connect to {}", ssid_label(selected_network)).c_str());
   lv_label_set_text(credential_status, "Enter the network password");
   lv_obj_set_style_text_color(credential_status, Theme::col(Theme::TEXT_DIM), 0);
   lv_textarea_set_text(password_input, "");
@@ -905,9 +1014,9 @@ void WifiPanel::restart_wifi() {
   }
 
   if (previous_network.empty()) {
-    LOG_INFO("Restarting WiFi after connecting to {}", selected_network);
+    LOG_INFO("Restarting WiFi after connecting to {}", ssid_label(selected_network));
   } else {
-    LOG_INFO("Restarting WiFi after switching from {} to {}", previous_network, selected_network);
+    LOG_INFO("Restarting WiFi after switching from {} to {}", ssid_label(previous_network), ssid_label(selected_network));
   }
   try {
     const int ret = sp::call(cmd);
