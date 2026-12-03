@@ -9,7 +9,8 @@ the machine running it:
     switch-to-stock   nothing to switch to: logs it and reboots the sim host
     factory-reset     session files, history, spools, wifi and UI settings
                       back to their starting state, then the UI restarts
-    support-zip       a zip of the session logs, in the session directory
+    support-zip       a zip of the session logs, in the session directory;
+                      SIM_SUPPORT_ZIP_EXIT_CODE simulates a script failure
     restart-wifi      the fake wpa_supplicant drops and rejoins
 
     python3 tools/sim_hook.py <action> [--port 7125]
@@ -71,6 +72,10 @@ def main():
             os.remove(override)
         restart_gui(session)
     elif a.action == "support-zip":
+        exit_code = int(os.environ.get("SIM_SUPPORT_ZIP_EXIT_CODE", "0"))
+        if exit_code != 0:
+            print("[sim_hook] simulating support ZIP exit code %d" % exit_code)
+            return exit_code
         out = os.path.join(session, "support-%s.zip" % time.strftime("%Y%m%d-%H%M%S"))
         with zipfile.ZipFile(out, "w") as z:
             for name in os.listdir(session):

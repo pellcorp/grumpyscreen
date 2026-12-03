@@ -37,6 +37,21 @@ file) to change the wait in whole seconds. Missing, non-positive or invalid
 values use the 15-second default.
 Ethernet status updates independently and remains visible when Wi-Fi scans fail.
 
+## Support ZIP builds
+
+The support ZIP action shows "No USB drive detected" when its script exits
+with code `2`. Downstream builds can choose a different code with
+`SUPPORT_ZIP_NO_USB_EXIT_CODE`, for example:
+
+```sh
+./build.sh rpi SUPPORT_ZIP_NO_USB_EXIT_CODE=7
+```
+
+The same variable works with `make`, which passes it to the compiler as
+`-DSUPPORT_ZIP_NO_USB_EXIT_CODE=7`. Use a clean build directory when changing
+this option. Exit code `0` always indicates success; other codes show the
+generic failure message unless they match the configured no-USB code.
+
 ## Credits
 
 - [Guppyscreen](https://github.com/ballaswag/guppyscreen)
