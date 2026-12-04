@@ -27,6 +27,16 @@ def check(cond, what):
         FAILS.append(what)
 
 
+def support_zip(exit_code=None):
+    env = os.environ.copy()
+    env.pop("SIM_SUPPORT_ZIP_EXIT_CODE", None)
+    if exit_code is not None:
+        env["SIM_SUPPORT_ZIP_EXIT_CODE"] = str(exit_code)
+    return subprocess.run([sys.executable, os.path.join(HERE, "sim_hook.py"),
+                           "support-zip", "--port", str(PORT)],
+                          env=env, capture_output=True, text=True)
+
+
 class Client:
     def __init__(self, ws):
         self.ws, self.n, self.waiting, self.notes, self.state = ws, 0, {}, [], {}
@@ -313,10 +323,20 @@ async def run_none():
     await c.ws.close()
 
 
+async def run_support_zip():
+    c = await connect()
+    check(support_zip().returncode == 0, "support ZIP succeeds by default")
+    for code in (0, 2, 1, 7):
+        check(support_zip(code).returncode == code, "support ZIP returns injected exit code %d" % code)
+    await c.ws.close()
+
+
 async def run_usb():
     c = await connect()
     directory = (await c.call("server.files.get_directory", {"path": "gcodes"}))["result"]
     check(any(d["dirname"] == "usb" for d in directory["dirs"]), "USB appears at the G-code root")
+    check(support_zip().returncode == 0, "support ZIP succeeds with a USB drive")
+    check(support_zip(2).returncode == 2, "support ZIP failure injection works with a USB drive")
     listing = (await c.call("server.files.list", {"root": "gcodes"}))["result"]
     sample = "cable_clip_PETG_6m32s.gcode"
     path = "usb/" + sample
@@ -348,6 +368,8 @@ def main():
     if args.hh_console_only:
         with_mock(["--backend", "hh"], run_hh_console)
         sys.exit(1 if FAILS else 0)
+    print("-- support ZIP exit codes")
+    with_mock([], run_support_zip)
     with_mock(["--extruders", "2", "--rgb-led", "--afc-multi-map", "--message", "first message",
                "--update", "ok"], run)
     print("-- afc multicolour")

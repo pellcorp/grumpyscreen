@@ -522,6 +522,8 @@ void SettingPanel::handle_callback(lv_event_t *event) {
         lv_obj_clear_state(support_zip_btn.get_button(), LV_STATE_PRESSED);
         if (ret == 0) {
           create_simple_dialog(lv_scr_act(), "Support ZIP Success", "The support.zip can be found in the config directory!", true, false);
+        } else if (ret == SUPPORT_ZIP_NO_USB_EXIT_CODE) {
+          create_simple_dialog(lv_scr_act(), "Support ZIP Failed", "No USB drive detected. Please insert a USB drive and try again.", true, true);
         } else {
           create_simple_dialog(lv_scr_act(), "Support ZIP Failed", "Failed to generate a support zip!", true, true);
         }

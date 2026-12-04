@@ -45,6 +45,7 @@ Point the screen's `[moonraker]` `host` and `port` at it, and set `thumbnail_pat
 | `SIM_SPOOLMAN` | `push` | `off`, `readonly`, `push` or `pull` |
 | `SIM_PRINTING` | `0` | `1` starts `quick_cube.gcode`, or name a file |
 | `SIM_USB` | `0` | `1` starts with a simulated USB drive containing sample prints |
+| `SIM_SUPPORT_ZIP_EXIT_CODE` | `0` | Exit code returned by the support ZIP script, independently of `SIM_USB` |
 | `SIM_ARGS` | | Any `fake_moonraker.py` flag, see below |
 | `SIM_WIFI` | `1` | `0` runs without the fake wpa_supplicant |
 | `SIM_WIFI_ARGS` | | Any `fake_wpa_supplicant.py` flag |
@@ -123,6 +124,28 @@ the session's `screen-*.log`; `wpa.log` records which scan response or events
 were deliberately withheld. On a printer, diagnosing the underlying cause
 may require supplicant and kernel/driver logs, even if no error event reached
 the screen.
+
+### Support ZIP results
+
+Set `SIM_SUPPORT_ZIP_EXIT_CODE` when starting the simulator, then click
+**Tools → Create Support ZIP**:
+
+| Command | Result |
+| --- | --- |
+| `SIM_SUPPORT_ZIP_EXIT_CODE=0 ./sim.sh` | Success; a ZIP of the session logs is saved in `/tmp/grumpy-sim-<port>` |
+| `SIM_SUPPORT_ZIP_EXIT_CODE=2 ./sim.sh` | "No USB drive detected" |
+| `SIM_SUPPORT_ZIP_EXIT_CODE=1 ./sim.sh` | Generic support ZIP failure |
+
+Omitting the variable defaults to success. This setting is independent of
+`SIM_USB`; nonzero codes return immediately without creating an archive.
+
+If the SDL binary predates the no-USB dialog, rebuild the selected simulator
+build first, for example `./build.sh sdl --small`. If it was compiled with a
+different `SUPPORT_ZIP_NO_USB_EXIT_CODE`, match that code at runtime:
+
+```sh
+SIM_SUPPORT_ZIP_EXIT_CODE=7 ./sim.sh
+```
 
 ## Test prints
 
