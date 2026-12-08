@@ -22,7 +22,12 @@ Logs from previous runs are kept. A failed screen process also makes `sim.sh`
 return its failure status. `SIM_DEBUG=1 ./sim.sh` runs the screen under GDB and
 adds thread backtraces to that log when it stops on a crash; GDB must be installed.
 
-Each run gets a fresh session in `/tmp/grumpy-sim-<port>`: a copy of the test prints, the UI config written for the session, saved UI settings, and the logs (`moonraker.log`, `wpa.log`). Deleting files, factory reset, shutdown, updates and wifi changes only ever touch that folder. The `[commands]` in the session config run `tools/sim_hook.py` instead of the printer's scripts.
+Each run gets a fresh session in `/tmp/grumpy-sim-<port>`: a copy of the test prints, the UI config written for the session, saved UI settings, and the logs (`moonraker.log`, `wpa.log`). Deleting files, shutdown, updates and wifi changes only ever touch that folder. The `[commands]` in the session config run `tools/sim_hook.py` instead of the printer's scripts.
+
+**Create Support ZIP**, **Switch to Stock** and **Factory Reset** wait 10 seconds
+without changing anything, then return success. This lets you preview the
+animated Executing dialog and the result message. They do not create an archive,
+reset the session or restart the simulator.
 
 ## On their own
 
@@ -132,12 +137,12 @@ Set `SIM_SUPPORT_ZIP_EXIT_CODE` when starting the simulator, then click
 
 | Command | Result |
 | --- | --- |
-| `SIM_SUPPORT_ZIP_EXIT_CODE=0 ./sim.sh` | Success; a ZIP of the session logs is saved in `/tmp/grumpy-sim-<port>` |
+| `SIM_SUPPORT_ZIP_EXIT_CODE=0 ./sim.sh` | Success after 10 seconds; no archive is created |
 | `SIM_SUPPORT_ZIP_EXIT_CODE=2 ./sim.sh` | "No USB drive detected" |
 | `SIM_SUPPORT_ZIP_EXIT_CODE=1 ./sim.sh` | Generic support ZIP failure |
 
 Omitting the variable defaults to success. This setting is independent of
-`SIM_USB`; nonzero codes return immediately without creating an archive.
+`SIM_USB`; all exit codes are returned after the same 10-second delay.
 
 If the SDL binary predates the no-USB dialog, rebuild the selected simulator
 build first, for example `./build.sh sdl --small`. If it was compiled with a

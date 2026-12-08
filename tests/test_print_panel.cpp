@@ -13,6 +13,7 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fcntl.h>
 #include <fstream>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -291,6 +292,143 @@ static void test_sleep_animations() {
   GuppyScreen::pause_animations(false);
   assert(lv_anim_count_running() == 0 && lv_anim_get_timer()->paused);
   std::puts("display sleep pauses animations while input and UI timers keep running");
+}
+
+static void pump_until(const std::function<bool()> &done) {
+  const auto start = lv_tick_get();
+  while (!done()) {
+    assert(lv_tick_elaps(start) < 3000);
+    usleep(5000);
+    lv_timer_handler();
+  }
+  lv_obj_update_layout(lv_scr_act());
+}
+
+static void test_script_actions(KWebSocketClient &ws, std::mutex &lock) {
+  char directory[] = "/tmp/grumpy-actions-XXXXXX";
+  assert(mkdtemp(directory));
+  const std::string root = directory;
+  const auto script_path = root + "/command.sh";
+  const auto started_path = root + "/started";
+  const auto release_path = root + "/release";
+  const auto config_path = root + "/override.cfg";
+  {
+    std::ofstream script(script_path);
+    // Stay blocked until the test supplies the desired exit code.
+    script << "printf started > \"$1\"\nread result < \"$2\"\nexit \"$result\"\n";
+  }
+  assert(mkfifo(release_path.c_str(), 0600) == 0);
+  const int release = open(release_path.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+  assert(release >= 0);
+  {
+    std::ofstream config(config_path);
+    config << "[commands]\n";
+    for (const char *key : {"support_zip_cmd", "switch_to_stock_cmd", "factory_reset_cmd"}) {
+      config << key << ": /bin/sh " << script_path << " " << started_path << " " << release_path << "\n";
+    }
+  }
+  assert(Config::get_instance()->load_override(config_path));
+  {
+    SettingPanel panel(ws, lock, nullptr);
+    struct Action {
+      const char *button;
+      const char *title;
+      const char *success_title;
+      const char *success_message;
+      const char *failure_title;
+      const char *failure_message;
+      bool confirmation;
+    };
+    const Action actions[] = {
+      {"Create\nSupport ZIP", "Create Support ZIP", "Support ZIP Success",
+       "The support.zip can be found in the config directory!", "Support ZIP Failed",
+       "Failed to generate a support zip!", false},
+      {SWITCH_TO_STOCK_BUTTON_TEXT, SWITCH_TO_STOCK_BUTTON_TITLE,
+       SWITCH_TO_STOCK_BUTTON_TITLE " Initiated", SWITCH_TO_STOCK_BUTTON_SUCCESS,
+       SWITCH_TO_STOCK_BUTTON_TITLE " Failed", SWITCH_TO_STOCK_BUTTON_FAILURE, true},
+      {FACTORY_RESET_BUTTON_TEXT, FACTORY_RESET_BUTTON_TITLE,
+       FACTORY_RESET_BUTTON_TITLE " Initiated", FACTORY_RESET_BUTTON_SUCCESS,
+       FACTORY_RESET_BUTTON_TITLE " Failed", FACTORY_RESET_BUTTON_FAILURE, true},
+    };
+    auto start = [&](const Action &action, bool confirm = true) {
+      auto *button_label = find_label(panel.get_container(), action.button);
+      assert(button_label);
+      lv_event_send(lv_obj_get_parent(button_label), LV_EVENT_CLICKED, nullptr);
+      if (action.confirmation) {
+        auto *prompt = lv_obj_get_parent(find_label(lv_scr_act(), action.title));
+        choose(prompt, confirm ? 1 : 0);
+      }
+    };
+    for (const auto &action : actions) {
+      if (action.confirmation) {
+        start(action, false);
+        assert(!find_spinner(lv_scr_act()) && access(started_path.c_str(), F_OK) != 0);
+      }
+      const std::vector<int> exit_codes = action.confirmation
+          ? std::vector<int>{0, 1} : std::vector<int>{0, 1, SUPPORT_ZIP_NO_USB_EXIT_CODE};
+      for (int exit_code : exit_codes) {
+        start(action);
+        auto *executing = find_label(lv_scr_act(), "Executing...");
+        assert(executing); // Feedback exists as soon as the click returns.
+        auto *dialog = lv_obj_get_parent(lv_obj_get_parent(executing));
+        assert(lv_obj_check_type(dialog, &lv_msgbox_class) && !lv_msgbox_get_btns(dialog));
+        auto *spinner = find_spinner(dialog);
+        assert(spinner && lv_anim_get(spinner, nullptr));
+        assert(!find_label(lv_scr_act(), action.success_message));
+        assert(!find_label(lv_scr_act(), action.failure_title));
+
+        pump_until([&] { return access(started_path.c_str(), F_OK) == 0; });
+        // While the script is blocked, the UI still draws and animates.
+        const auto animation_time = lv_anim_get(spinner, nullptr)->act_time;
+        usleep(40000);
+        lv_timer_handler();
+        assert(lv_anim_get(spinner, nullptr)->act_time != animation_time);
+        assert(find_label(lv_scr_act(), "Executing..."));
+        assert(!find_label(lv_scr_act(), action.success_message));
+        lv_refr_now(nullptr);
+        assert(spinner->coords.y1 > executing->coords.y2);
+        assert(spinner->coords.y2 < dialog->coords.y2);
+        assert(dialog->coords.y1 >= 0 && dialog->coords.y2 < screen_height);
+
+        const auto result = std::to_string(exit_code) + "\n";
+        assert(write(release, result.data(), result.size()) == static_cast<ssize_t>(result.size()));
+        pump_until([&] { return !find_spinner(lv_scr_act()); });
+        assert(!find_label(lv_scr_act(), "Executing..."));
+        auto *result_title = find_label(lv_scr_act(), exit_code == 0 ? action.success_title : action.failure_title);
+        assert(result_title);
+        auto *result_dialog = lv_obj_get_parent(result_title);
+        const char *message = exit_code == 0 ? action.success_message : action.failure_message;
+        if (!action.confirmation && exit_code == SUPPORT_ZIP_NO_USB_EXIT_CODE) {
+          message = "No USB drive detected. Please insert a USB drive and try again.";
+        }
+        assert(find_label(result_dialog, message));
+        const bool closable = !action.confirmation || exit_code != 0;
+        assert((lv_msgbox_get_btns(result_dialog) != nullptr) == closable);
+        lv_obj_del(lv_obj_get_parent(result_dialog));
+        assert(std::remove(started_path.c_str()) == 0);
+      }
+    }
+
+    // A command that cannot start still replaces progress with its failure dialog.
+    {
+      std::ofstream config(config_path);
+      config << "[commands]\nsupport_zip_cmd: " << root << "/missing-script\n";
+    }
+    assert(Config::get_instance()->load_override(config_path));
+    start(actions[0]);
+    assert(find_spinner(lv_scr_act()));
+    pump_until([&] { return !find_spinner(lv_scr_act()); });
+    auto *failed = find_label(lv_scr_act(), actions[0].failure_title);
+    assert(failed && find_label(lv_scr_act(), actions[0].failure_message));
+    lv_obj_del(lv_obj_get_parent(lv_obj_get_parent(failed)));
+  }
+  assert(close(release) == 0);
+  assert(std::remove(script_path.c_str()) == 0);
+  assert(std::remove(release_path.c_str()) == 0);
+  assert(std::remove(config_path.c_str()) == 0);
+  assert(rmdir(directory) == 0);
+  assert(Config::get_instance()->load("grumpyscreen.cfg"));
+  std::puts("script actions animate immediately and show results only after exit");
 }
 
 static void test_tile_captions(PrintPanel &panel, PrintStatusPanel &status) {
@@ -1504,6 +1642,7 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  test_script_actions(ws, lock);
   test_navigation(ws, lock);
   auto &status = *new PrintStatusPanel(ws, lock, lv_scr_act());
   {
