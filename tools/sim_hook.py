@@ -6,26 +6,20 @@ scripts, so the settings panel's buttons act on the simulation and never on
 the machine running it:
 
     restart-gui       the UI exits and sim.sh starts it again
-    switch-to-stock   nothing to switch to: logs it and reboots the sim host
-    factory-reset     session files, history, spools, wifi and UI settings
-                      back to their starting state, then the UI restarts
-    support-zip       a zip of the session logs, in the session directory;
+    switch-to-stock   wait 10 seconds, then succeed without changing anything
+    factory-reset     wait 10 seconds, then succeed without changing anything
+    support-zip       wait 10 seconds, then succeed without creating an archive;
                       SIM_SUPPORT_ZIP_EXIT_CODE simulates a script failure
     restart-wifi      the fake wpa_supplicant drops and rejoins
 
     python3 tools/sim_hook.py <action> [--port 7125]
 """
 import argparse
-import asyncio
 import os
 import subprocess
 import socket
 import sys
 import time
-import zipfile
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from moonsim.ws import call as rpc  # noqa: E402
 
 
 def wpa(request):
@@ -59,30 +53,12 @@ def main():
     a = ap.parse_args()
     session = "/tmp/grumpy-sim-%d" % a.port
     print("[sim_hook] %s" % a.action, flush=True)
-    if a.action == "switch-to-stock":
-        print("[sim_hook] the sim has no stock firmware; rebooting the sim host instead")
-        r = asyncio.run(rpc(a.port, "machine.reboot"))
-        # the screen goes down with the host and boots again with it
-        restart_gui(session)
-    elif a.action == "factory-reset":
-        r = asyncio.run(rpc(a.port, "sim.reset"))
-        wpa("SIM_RESET")
-        override = os.environ.get("CONFIG_OVERRIDE_FILE")
-        if override and override.startswith(session) and os.path.exists(override):
-            os.remove(override)
-        restart_gui(session)
-    elif a.action == "support-zip":
-        exit_code = int(os.environ.get("SIM_SUPPORT_ZIP_EXIT_CODE", "0"))
-        if exit_code != 0:
-            print("[sim_hook] simulating support ZIP exit code %d" % exit_code)
-            return exit_code
-        out = os.path.join(session, "support-%s.zip" % time.strftime("%Y%m%d-%H%M%S"))
-        with zipfile.ZipFile(out, "w") as z:
-            for name in os.listdir(session):
-                if name.endswith((".log", ".cfg")):
-                    z.write(os.path.join(session, name), name)
-        print("[sim_hook] wrote %s" % out)
-        return 0
+    if a.action in ("switch-to-stock", "factory-reset", "support-zip"):
+        print("[sim_hook] waiting 10 seconds to preview the executing dialog", flush=True)
+        time.sleep(10)
+        exit_code = int(os.environ.get("SIM_SUPPORT_ZIP_EXIT_CODE", "0")) if a.action == "support-zip" else 0
+        print("[sim_hook] finished with exit code %d; no changes made" % exit_code, flush=True)
+        return exit_code
     elif a.action == "restart-wifi":
         wpa("SIM_RESTART")
         time.sleep(1)
@@ -93,7 +69,6 @@ def main():
     else:
         print("[sim_hook] unknown action %s" % a.action)
         return 1
-    return 0 if "result" in r else 1
 
 
 if __name__ == "__main__":

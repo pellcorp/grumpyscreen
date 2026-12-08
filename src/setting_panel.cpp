@@ -9,21 +9,22 @@
 #include "theme.h"
 
 #include <vector>
+#ifndef OS_ANDROID
+#include <functional>
+#include <memory>
+#endif
 
 #ifndef OS_ANDROID
 namespace sp = subprocess;
 
-struct deferred_cmd_ctx {
+struct command_ctx {
     lv_obj_t * mbox;
     std::string cmd;
-    const char * failure_title;
-    const char * failure_message;
+    std::unique_ptr<sp::Popen> process;
+    std::function<void(int)> finished;
 };
 
-// Long enough for LVGL to render the dialog before the command blocks the UI thread.
-static constexpr uint32_t DEFERRED_COMMAND_DELAY_MS = 500;
-// The factory reset dialog is deliberately left up longer before we block.
-static constexpr uint32_t FACTORY_RESET_DELAY_MS = 5000;
+static constexpr uint32_t COMMAND_POLL_INTERVAL_MS = 100;
 
 static constexpr int32_t DISPLAY_SLEEP_VALUES[] = {-1, 60, 300, 600, 1800};
 static const char *DISPLAY_SLEEP_MAP[] = {"Never", "1 min", "5 min", "10 min", "30 min", ""};
@@ -43,6 +44,7 @@ static WifiPanelOptions embedded_wifi_options(lv_obj_t *parent) {
   opts.flush = true;
   return opts;
 }
+
 static int call_command(const std::string &cmd) {
     try {
         return sp::call(cmd);
@@ -52,38 +54,56 @@ static int call_command(const std::string &cmd) {
     }
 }
 
-static void run_deferred_command_cb(lv_timer_t * t) {
-    deferred_cmd_ctx * ctx = (deferred_cmd_ctx *)t->user_data;
-
-    int ret = call_command(ctx->cmd);
-
-    if (ret != 0) {
-        simple_dialog_close(ctx->mbox);
-        create_simple_dialog(lv_scr_act(),
-                             ctx->failure_title,
-                             ctx->failure_message,
-                             true,
-                             true);
-    }
-
-    delete ctx;
-    lv_timer_del(t);
+static void command_dialog_deleted_cb(lv_event_t *event) {
+    auto *ctx = static_cast<command_ctx *>(lv_event_get_user_data(event));
+    ctx->mbox = nullptr;
 }
 
-// Commands such as update, switch to stock and factory reset block for a long
-// time and then reboot the printer. Calling them straight from the click
-// handler freezes the UI thread before LVGL gets a chance to draw, so the press
-// appears to do nothing at all until the machine reboots. Put the dialog up
-// first and defer the command to a one shot timer so the screen is rendered
-// before we block on it.
-static void run_command_deferred(lv_obj_t * mbox,
-                                 const std::string &cmd,
-                                 const char * failure_title,
-                                 const char * failure_message,
-                                 uint32_t delay_ms) {
-    deferred_cmd_ctx * ctx = new deferred_cmd_ctx{ mbox, cmd, failure_title, failure_message };
-    lv_timer_t * timer = lv_timer_create(run_deferred_command_cb, delay_ms, ctx);
-    lv_timer_set_repeat_count(timer, 1);
+static void poll_command_cb(lv_timer_t *t) {
+    auto *ctx = static_cast<command_ctx *>(t->user_data);
+    int ret = -1;
+    try {
+        if (ctx->process == nullptr) {
+            ctx->process = std::make_unique<sp::Popen>(ctx->cmd);
+        }
+        ret = ctx->process->poll();
+        if (ret == -1) {
+            return;  // Still running; LVGL keeps rendering and animating.
+        }
+    } catch (const std::exception &e) {
+        LOG_ERROR("Failed to execute command '{}': {}", ctx->cmd, e.what());
+    }
+
+    if (ctx->mbox != nullptr) {
+        lv_obj_remove_event_cb(ctx->mbox, command_dialog_deleted_cb);
+        simple_dialog_close(ctx->mbox);
+        ctx->finished(ret);
+    }
+
+    lv_timer_del(t);
+    delete ctx;
+}
+
+// Show progress before starting the script, then poll without blocking the UI.
+// Keep reaping the child if the dialog's screen is deleted during execution.
+static void run_command_async(const char *title, const std::string &cmd,
+                              std::function<void(int)> finished) {
+    if (cmd.empty()) {
+        return;
+    }
+    lv_obj_t *mbox = create_simple_dialog(lv_scr_act(), title, "Executing...", false, false);
+    lv_obj_t *content = lv_msgbox_get_content(mbox);
+    lv_obj_set_flex_flow(content, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(content, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(content, Theme::gap() * 2, 0);
+    lv_obj_t *spinner = nullptr;
+    Theme::set_loading_spinner(content, spinner, true);
+    lv_obj_clear_flag(spinner, LV_OBJ_FLAG_FLOATING);
+    lv_obj_set_align(spinner, LV_ALIGN_DEFAULT);
+
+    auto *ctx = new command_ctx{mbox, cmd, nullptr, std::move(finished)};
+    lv_obj_add_event_cb(mbox, command_dialog_deleted_cb, LV_EVENT_DELETE, ctx);
+    lv_timer_create(poll_command_cb, COMMAND_POLL_INTERVAL_MS, ctx);
 }
 #endif
 
@@ -516,33 +536,36 @@ void SettingPanel::handle_callback(lv_event_t *event) {
       Config *conf = Config::get_instance();
       auto support_zip_cmd = conf->get<std::string>("/commands/support_zip_cmd");
       if (support_zip_cmd != "") {
-        lv_obj_add_state(support_zip_btn.get_button(), LV_STATE_PRESSED);
-        lv_refr_now(NULL);
-        auto ret = call_command(support_zip_cmd);
-        lv_obj_clear_state(support_zip_btn.get_button(), LV_STATE_PRESSED);
-        if (ret == 0) {
-          create_simple_dialog(lv_scr_act(), "Support ZIP Success", "The support.zip can be found in the config directory!", true, false);
-        } else if (ret == SUPPORT_ZIP_NO_USB_EXIT_CODE) {
-          create_simple_dialog(lv_scr_act(), "Support ZIP Failed", "No USB drive detected. Please insert a USB drive and try again.", true, true);
-        } else {
-          create_simple_dialog(lv_scr_act(), "Support ZIP Failed", "Failed to generate a support zip!", true, true);
-        }
+        run_command_async("Create Support ZIP", support_zip_cmd, [](int ret) {
+          if (ret == 0) {
+            create_simple_dialog(lv_scr_act(), "Support ZIP Success", "The support.zip can be found in the config directory!", true, false);
+          } else if (ret == SUPPORT_ZIP_NO_USB_EXIT_CODE) {
+            create_simple_dialog(lv_scr_act(), "Support ZIP Failed", "No USB drive detected. Please insert a USB drive and try again.", true, true);
+          } else {
+            create_simple_dialog(lv_scr_act(), "Support ZIP Failed", "Failed to generate a support zip!", true, true);
+          }
+        });
       }
     } else if (btn == switch_to_stock_btn.get_container()) {
       Config *conf = Config::get_instance();
       auto switch_to_stock_cmd = conf->get<std::string>("/commands/switch_to_stock_cmd");
-      lv_obj_t *mbox = create_simple_dialog(lv_scr_act(), SWITCH_TO_STOCK_BUTTON_TITLE " Initiated", SWITCH_TO_STOCK_BUTTON_SUCCESS, false, false);
-      run_command_deferred(mbox, switch_to_stock_cmd,
-                           SWITCH_TO_STOCK_BUTTON_TITLE " Failed", SWITCH_TO_STOCK_BUTTON_FAILURE,
-                           DEFERRED_COMMAND_DELAY_MS);
+      run_command_async(SWITCH_TO_STOCK_BUTTON_TITLE, switch_to_stock_cmd, [](int ret) {
+        if (ret == 0) {
+          create_simple_dialog(lv_scr_act(), SWITCH_TO_STOCK_BUTTON_TITLE " Initiated", SWITCH_TO_STOCK_BUTTON_SUCCESS, false, false);
+        } else {
+          create_simple_dialog(lv_scr_act(), SWITCH_TO_STOCK_BUTTON_TITLE " Failed", SWITCH_TO_STOCK_BUTTON_FAILURE, true, true);
+        }
+      });
     } else if (btn == factory_reset_btn.get_container()) {
-      lv_obj_t *mbox  = create_simple_dialog(lv_scr_act(), FACTORY_RESET_BUTTON_TITLE " Initiated", FACTORY_RESET_BUTTON_SUCCESS, false, false);
-
       Config *conf = Config::get_instance();
       auto cmd = conf->get<std::string>("/commands/factory_reset_cmd");
-      run_command_deferred(mbox, cmd,
-                           FACTORY_RESET_BUTTON_TITLE " Failed", FACTORY_RESET_BUTTON_FAILURE,
-                           FACTORY_RESET_DELAY_MS);
+      run_command_async(FACTORY_RESET_BUTTON_TITLE, cmd, [](int ret) {
+        if (ret == 0) {
+          create_simple_dialog(lv_scr_act(), FACTORY_RESET_BUTTON_TITLE " Initiated", FACTORY_RESET_BUTTON_SUCCESS, false, false);
+        } else {
+          create_simple_dialog(lv_scr_act(), FACTORY_RESET_BUTTON_TITLE " Failed", FACTORY_RESET_BUTTON_FAILURE, true, true);
+        }
+      });
 #endif
     }
   }
