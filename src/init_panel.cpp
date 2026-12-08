@@ -154,7 +154,7 @@ void InitPanel::start_initialization(KWebSocketClient &ws) {
       }
 
       // MMU takes its nav slot immediately. Spoolman gets a main-nav slot only
-      // without an MMU; with one, this enables its existing panel shortcut.
+      // without an MMU; with one, this shows its existing panel shortcut.
       ws.send_jsonrpc("server.info", [this, generation](json &j) {
         // This reply can arrive after the printer subscription completes,
         // but must never enable navigation from an earlier startup.

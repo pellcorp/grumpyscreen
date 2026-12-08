@@ -363,9 +363,9 @@ void MmuPanel::set_spoolman_available(bool available) {
   spoolman_available = available;
   if (spoolman_btn != NULL) {
     if (available) {
-      spoolman_btn->enable();
+      spoolman_btn->show();
     } else {
-      spoolman_btn->disable();
+      spoolman_btn->hide();
     }
   }
 }
