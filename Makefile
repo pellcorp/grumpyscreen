@@ -127,13 +127,13 @@ else
   SWITCH_TO_STOCK_TITLE   ?= $(subst \n, ,$(SWITCH_TO_STOCK_TEXT))
   SWITCH_TO_STOCK_PROMPT  ?= Are you sure you want to switch to stock?\n\nThis will temporarily switch the printer to stock creality firmware!
   SWITCH_TO_STOCK_FAILURE	?= Failed to initiate switch to stock!
-  SWITCH_TO_STOCK_SUCCESS	?= Please power cycle your printer!\nPlease wait for the stock screen to appear!
+  SWITCH_TO_STOCK_SUCCESS	?= Please power cycle your printer and \nwait for the stock screen to appear!
 
   FACTORY_RESET_TEXT    ?= Factory\nReset
   FACTORY_RESET_TITLE   ?= $(subst \n, ,$(FACTORY_RESET_TEXT))
   FACTORY_RESET_PROMPT  ?= Are you sure you want to factory reset?\n\nThis will reset the printer to stock creality firmware!
   FACTORY_RESET_FAILURE	?= Failed to initiate factory reset!
-  FACTORY_RESET_SUCCESS	?= Your printer will restart shortly!\nPlease wait for the stock screen to appear!
+  FACTORY_RESET_SUCCESS	?= Please power cycle your printer and \nwait for the stock screen to appear!
 endif
 
 DEFINES	    += -D FACTORY_RESET_BUTTON_TEXT='"$(FACTORY_RESET_TEXT)"'

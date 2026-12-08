@@ -4,6 +4,9 @@
 #include "logger.h"
 #include "icons.h"
 #include "platform.h"
+#ifdef GUPPY_CALIBRATE
+#include "lv_tc_screen.h"
+#endif
 
 #include <algorithm>
 #include <iterator>
@@ -584,6 +587,21 @@ lv_obj_t *create_text_btn(lv_obj_t *parent, const char *text, lv_event_cb_t cb, 
   lv_obj_add_style(btn, &styles().text_btn_disabled, LV_STATE_DISABLED);
   return btn;
 }
+
+#ifdef GUPPY_CALIBRATE
+void style_touch_calibration_screen(lv_obj_t *screen) {
+  auto *calibration = reinterpret_cast<lv_tc_screen_t *>(screen);
+  Styles &s = styles();
+  for (lv_obj_t *btn : {calibration->recalibrateBtnObj, calibration->acceptBtnObj}) {
+    lv_obj_add_style(btn, &s.btn, 0);
+    lv_obj_add_style(btn, &s.text_btn, 0);
+    lv_obj_add_style(btn, &s.text_btn_pressed, LV_STATE_PRESSED);
+    lv_obj_add_style(btn, &s.text_btn_disabled, LV_STATE_DISABLED);
+    // The calibration screen resets the height to LV_SIZE_CONTENT on review.
+    lv_obj_set_style_min_height(btn, touch_h(), 0);
+  }
+}
+#endif
 
 void set_btn_label(lv_obj_t *btn, const char *text) {
   if (btn != NULL && lv_obj_get_child_cnt(btn) > 0) {

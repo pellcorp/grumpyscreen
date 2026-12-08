@@ -201,6 +201,10 @@ void style_embedded_tabview(lv_obj_t *tabview);
 // A flat button that turns the accent colour while pressed and greys out when
 // disabled. Enable and disable it with LV_STATE_DISABLED, not set_action_btn.
 lv_obj_t *create_text_btn(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user_data);
+#ifdef GUPPY_CALIBRATE
+// Apply the shared text-button look and touch height to the calibration controls.
+void style_touch_calibration_screen(lv_obj_t *screen);
+#endif
 void set_btn_label(lv_obj_t *btn, const char *text);
 // An action button carries the plain button grey unless its colour says
 // something the label cannot: red for a verb that moves filament out, the
