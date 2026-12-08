@@ -255,6 +255,7 @@ int main(void) {
     if (coeffs.empty()) {
         lv_tc_register_coeff_save_cb(&save_calibration_coeff);
         lv_obj_t *touch_calibrate_scr = lv_tc_screen_create();
+        Theme::style_touch_calibration_screen(touch_calibrate_scr);
         lv_disp_load_scr(touch_calibrate_scr);
         lv_tc_screen_start(touch_calibrate_scr);
         lv_obj_add_event_cb(touch_calibrate_scr, &handle_calibrated, LV_EVENT_READY, main_screen);
