@@ -302,9 +302,9 @@ static void test_mmu() {
     auto *spoolman_icon = find_icon(page, Icons::NAV_SPOOLMAN);
     assert(spoolman_icon);
     auto *shortcut = lv_obj_get_parent(spoolman_icon);
-    assert(lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    assert(lv_obj_has_flag(shortcut, LV_OBJ_FLAG_HIDDEN));
     spoolman.callback(on);
-    assert(!lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    assert(lv_obj_is_visible(shortcut));
     assert(lv_obj_get_child_cnt(f.pages()) == 5 && !f.disabled(1));
     lv_event_send(shortcut, LV_EVENT_CLICKED, nullptr);
     assert(lv_obj_is_visible(browser()));
@@ -336,9 +336,9 @@ static void test_mmu() {
     assert(lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
     assert(!picked && lv_obj_has_flag(browser(), LV_OBJ_FLAG_HIDDEN));
     assert(!entry.second->changed);
-    assert(lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    assert(lv_obj_has_flag(shortcut, LV_OBJ_FLAG_HIDDEN));
     spoolman.callback(on);
-    assert(f.disabled(1) && lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    assert(f.disabled(1) && lv_obj_has_flag(shortcut, LV_OBJ_FLAG_HIDDEN));
     assert(!f.mmu.open_tool_map(json::object(), "test.gcode", [] {}));
   }
 
@@ -358,7 +358,7 @@ static void test_mmu() {
     no_spoolman.callback(off);
     assert(!f.disabled(1));
     auto *shortcut = lv_obj_get_parent(find_icon(page, Icons::NAV_SPOOLMAN));
-    assert(lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    assert(lv_obj_has_flag(shortcut, LV_OBJ_FLAG_HIDDEN));
     lv_event_send(shortcut, LV_EVENT_CLICKED, nullptr);
     assert(lv_obj_has_flag(browser(), LV_OBJ_FLAG_HIDDEN));
   }
