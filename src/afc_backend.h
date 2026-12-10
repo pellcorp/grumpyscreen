@@ -26,6 +26,8 @@ class AfcBackend : public MmuBackend {
   void set_backup(int slot, int backup) override;
   void reset_failure() override;
   void dismiss_message() override;
+  bool can_set_bypass() const override;
+  void set_bypass(bool enabled) override;
 
   // AFC refuses filament motion while a print is running (its own toolchanges
   // drive it then) and while the unit is bypassed or in an error state.
@@ -64,6 +66,7 @@ class AfcBackend : public MmuBackend {
   std::vector<std::string> lane_ids;
   bool printing = false;
   bool multiple_mapping = false;
+  bool virtual_bypass = false;
   std::string acked_error;  // queued error already popped, until the queue moves on
 };
 

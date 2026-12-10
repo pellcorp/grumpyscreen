@@ -32,7 +32,8 @@ HH_COLOR_NAMES = {"indigo": (0.294, 0.0, 0.510), "red": (1.0, 0.0, 0.0)}
 
 def objects():
     """MMU state lives outside klippy's restart (AFC and HH save their vars)."""
-    return [k for k in STATE if k == "AFC" or k.startswith("AFC_") or k == "mmu"]
+    return [k for k in STATE if k == "AFC" or k.startswith("AFC_") or k == "mmu"
+            or k == "filament_switch_sensor virtual_bypass"]
 
 
 def lane_key(name):
@@ -61,6 +62,7 @@ def build_afc(a):
            "hubs": ["toolhead_4way_hub"], "buffers": [], "message": {"message": "", "type": ""},
            "led_state": True, "multiple_tool_mapping": bool(a.afc_multi_map)}
     STATE["AFC"] = afc
+    STATE["filament_switch_sensor virtual_bypass"] = {"enabled": False, "filament_detected": False}
     taken = set()
     for i in range(count):
         mat, col, filled, tool, wt = LANE_PRESETS[i]
@@ -343,6 +345,13 @@ async def handle_afc(cmd):
     elif cmd.name in ("AFC_BYPASS", "SET_BYPASS"):
         afc["bypass_state"] = not afc["bypass_state"]
         mark("AFC")
+    elif cmd.name == "SET_FILAMENT_SENSOR" and cmd.get("SENSOR", "") == "virtual_bypass":
+        enabled = bool(cmd.get_int("ENABLE", 1, minval=0, maxval=1))
+        if enabled and afc["current_load"] is not None:
+            raise GcodeError("Cannot enable virtual bypass while a lane is loaded")
+        afc["bypass_state"] = enabled
+        STATE["filament_switch_sensor virtual_bypass"].update(enabled=enabled, filament_detected=enabled)
+        mark("AFC", "filament_switch_sensor virtual_bypass")
     elif cmd.name == "RESET_FAILURE":
         afc["error_state"] = False
         for n in afc["lanes"]:
@@ -468,7 +477,16 @@ async def handle_hh(cmd):
             raise GcodeError("MMU: Invalid tool T%d" % tool)
         await hh_load(mmu["ttg_map"][tool], tool)
     elif cmd.name == "MMU_SELECT":
-        mmu["gate"] = cmd.get_int("GATE")
+        if mmu["filament"] != "Unloaded":
+            raise GcodeError("Filament must be unloaded before selecting a gate or bypass")
+        if "BYPASS" in p:
+            if not mmu["has_bypass"]:
+                raise GcodeError("MMU has no bypass")
+            mmu.update(gate=-2, tool=-2)
+        else:
+            gate = cmd.get_int("GATE", minval=0, maxval=mmu["num_gates"] - 1)
+            tools = [t for t, g in enumerate(mmu["ttg_map"]) if g == gate]
+            mmu.update(gate=gate, tool=tools[0] if tools else -1)
         mark("mmu")
     elif cmd.name == "MMU_LOAD":
         gate = mmu["gate"]

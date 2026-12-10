@@ -69,6 +69,7 @@ void AfcBackend::refresh() {
   error = false;
   bypass = false;
   multiple_mapping = false;
+  virtual_bypass = false;
 
   // AFC drives its own toolchanges during a print; nothing the panel offers
   // may cut into that
@@ -77,6 +78,22 @@ void AfcBackend::refresh() {
 
   if (!afc.is_object()) {
     return;
+  }
+
+  // AFC uses the enable switch of virtual_bypass as its software toggle.
+  // A configured physical bypass sensor owns the mode instead; disabling
+  // that sensor does not take the filament out of the bypass.
+  const auto &objects = state->get_data("/printer_objs/objects"_json_pointer);
+  if (objects.is_array()) {
+    bool hardware_bypass = false;
+    for (const auto &object : objects) {
+      if (object == "filament_switch_sensor virtual_bypass") {
+        virtual_bypass = true;
+      } else if (object == "filament_switch_sensor bypass") {
+        hardware_bypass = true;
+      }
+    }
+    virtual_bypass = virtual_bypass && !hardware_bypass;
   }
 
   std::string current_load;
@@ -146,7 +163,6 @@ void AfcBackend::refresh() {
   // index the object list once by the name after the space rather than
   // re-scanning it for every lane
   std::map<std::string, std::string> lane_objs;
-  json &objects = state->get_data("/printer_objs/objects"_json_pointer);
   if (objects.is_array()) {
     for (auto &o : objects) {
       if (!o.is_string()) {
@@ -316,6 +332,17 @@ void AfcBackend::load(int slot) {
 
 void AfcBackend::unload() {
   ws.gcode_script("TOOL_UNLOAD");
+}
+
+bool AfcBackend::can_set_bypass() const {
+  return virtual_bypass && !busy() && !printing && loaded_slot < 0;
+}
+
+void AfcBackend::set_bypass(bool enabled) {
+  if (!can_set_bypass() || enabled == bypass) {
+    return;
+  }
+  ws.gcode_script(fmt::format("SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE={}", enabled ? 1 : 0));
 }
 
 void AfcBackend::eject(int slot) {

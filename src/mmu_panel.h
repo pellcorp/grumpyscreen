@@ -64,6 +64,7 @@ class MmuPanel : public NotifyConsumer {
 
   void handle_card(lv_event_t *e);
   void handle_status_bar(lv_event_t *e);
+  void handle_bypass(lv_event_t *e);
   void handle_page_prev(lv_event_t *e);
   void handle_page_next(lv_event_t *e);
   void handle_edit_action(lv_event_t *e);
@@ -74,6 +75,10 @@ class MmuPanel : public NotifyConsumer {
 
   static void _handle_status_bar(lv_event_t *e) {
     ((MmuPanel*)e->user_data)->handle_status_bar(e);
+  };
+
+  static void _handle_bypass(lv_event_t *e) {
+    ((MmuPanel*)e->user_data)->handle_bypass(e);
   };
 
   static void _handle_page_prev(lv_event_t *e) {
@@ -107,7 +112,7 @@ class MmuPanel : public NotifyConsumer {
   void create_edit_screen();
   void create_colour_swatches();
   void open_edit(int idx);
-  void close_edit();
+  void close_edit(bool redraw = true);
   void update_edit_preview();
   void save_edit();
 
@@ -126,6 +131,7 @@ class MmuPanel : public NotifyConsumer {
   lv_obj_t *header_row;
   lv_obj_t *status_bar;
   lv_obj_t *status_label;
+  std::unique_ptr<ButtonContainer> bypass_btn;
   std::unique_ptr<ButtonContainer> spoolman_btn;
   bool spoolman_available = false;
   lv_obj_t *cards_row1;

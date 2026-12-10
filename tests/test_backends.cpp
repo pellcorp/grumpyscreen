@@ -273,6 +273,54 @@ static void test_messages(KWebSocketClient &ws) {
   }
 }
 
+static void test_afc_bypass(KWebSocketClient &ws) {
+  auto j = afc_status();
+  j["printer_objs"]["objects"].push_back("filament_switch_sensor virtual_bypass");
+  AfcBackend afc(ws);
+  auto refresh = [&]() { load_state(j); afc.refresh(); sent.clear(); };
+  refresh();
+  CHECK(afc.can_set_bypass());
+  afc.set_bypass(true);
+  CHECK_EQ(sent.size(), (size_t)1);
+  CHECK_EQ(sent.back(), std::string("SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=1"));
+  CHECK(!afc.bypass); // The subscription, not the click, owns the state.
+
+  j["printer_state"]["AFC"]["bypass_state"] = true;
+  refresh();
+  CHECK(afc.bypass && afc.can_set_bypass());
+  afc.set_bypass(true);
+  CHECK(sent.empty());
+  afc.set_bypass(false);
+  CHECK_EQ(sent.back(), std::string("SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=0"));
+
+  j["printer_state"]["print_stats"]["state"] = "printing";
+  refresh();
+  CHECK(!afc.can_set_bypass());
+  afc.set_bypass(false);
+  CHECK(sent.empty());
+  j["printer_state"]["print_stats"]["state"] = "standby";
+  for (const char *activity : {"Loading", "ToolSwap", "Error"}) {
+    j["printer_state"]["AFC"]["current_state"] = activity;
+    refresh();
+    CHECK(!afc.can_set_bypass());
+  }
+  j["printer_state"]["AFC"]["current_state"] = "Idle";
+  j["printer_state"]["AFC"]["current_load"] = "lane1";
+  refresh();
+  CHECK(!afc.can_set_bypass());
+  j["printer_state"]["AFC"]["current_load"] = nullptr;
+
+  // A physical sensor owns bypass even if a virtual one also exists.
+  j["printer_objs"]["objects"].push_back("filament_switch_sensor bypass");
+  refresh();
+  CHECK(afc.bypass && !afc.can_set_bypass());
+  afc.set_bypass(false);
+  CHECK(sent.empty());
+  j["printer_objs"]["objects"] = json::array({"AFC"});
+  refresh();
+  CHECK(!afc.can_set_bypass());
+}
+
 static void test_spoolman(KWebSocketClient &ws) {
   json j = afc_status();
   j["printer_state"]["AFC"]["spoolman"] = "http://mainsail.local:7912";
@@ -576,6 +624,68 @@ static json hh_status() {
   j["printer_objs"]["objects"] = {"mmu", "toolhead"};
   j["printer_state"]["mmu"] = mmu;
   return j;
+}
+
+static void test_hh_bypass(KWebSocketClient &ws) {
+  auto j = hh_status();
+  auto &mmu = j["printer_state"]["mmu"];
+  mmu["has_bypass"] = true;
+  mmu["gate"] = 2;
+  HhBackend hh(ws);
+  auto refresh = [&]() { load_state(j); hh.refresh(); sent.clear(); };
+  refresh();
+  CHECK(hh.can_set_bypass());
+  hh.set_bypass(true);
+  CHECK_EQ(sent.size(), (size_t)1);
+  CHECK_EQ(sent.back(), std::string("MMU_SELECT BYPASS=1"));
+  CHECK(!hh.bypass);
+
+  mmu["tool"] = -2;
+  mmu["gate"] = -2;
+  refresh();
+  CHECK(hh.bypass && hh.can_set_bypass());
+  hh.set_bypass(false);
+  CHECK_EQ(sent.back(), std::string("MMU_SELECT GATE=2"));
+  // Reconnect while bypassed has a deterministic return gate.
+  CHECK(hh.detect());
+  refresh();
+  hh.set_bypass(false);
+  CHECK_EQ(sent.back(), std::string("MMU_SELECT GATE=0"));
+
+  for (const auto &filament : {json("Loaded"), json("In Bowden"), json("Unknown"), json(nullptr), json(0)}) {
+    mmu["filament"] = filament;
+    refresh();
+    CHECK(!hh.can_set_bypass());
+    hh.set_bypass(false);
+    CHECK(sent.empty());
+  }
+  mmu["filament"] = "Unloaded";
+  for (const char *state : {"printing", "started", "paused", "pause_locked"}) {
+    mmu["print_state"] = state;
+    refresh();
+    CHECK(!hh.can_set_bypass());
+  }
+  mmu["print_state"] = "ready";
+  j["printer_state"]["print_stats"]["state"] = "printing";
+  refresh();
+  CHECK(!hh.can_set_bypass());
+  j["printer_state"].erase("print_stats");
+  mmu["action"] = "Loading";
+  refresh();
+  CHECK(!hh.can_set_bypass());
+  mmu["action"] = "Idle";
+  mmu["enabled"] = false;
+  refresh();
+  CHECK(!hh.can_set_bypass());
+  mmu["enabled"] = true;
+  for (const auto &has_bypass : {json(false), json("true"), json(1), json(nullptr)}) {
+    mmu["has_bypass"] = has_bypass;
+    refresh();
+    CHECK(!hh.can_set_bypass());
+  }
+  mmu.erase("has_bypass");
+  refresh();
+  CHECK(!hh.can_set_bypass());
 }
 
 static void test_hh_gate_mapping(KWebSocketClient &ws) {
@@ -1113,6 +1223,7 @@ int main() {
   test_lane_mapping(ws);
   test_activity(ws);
   test_messages(ws);
+  test_afc_bypass(ws);
   test_spoolman(ws);
   test_permissions(ws);
   test_verbs(ws);
@@ -1121,6 +1232,7 @@ int main() {
   test_file_tools();
   test_tool_map_verbs(ws);
 #ifdef MMU_BACKEND_HH
+  test_hh_bypass(ws);
   test_hh_gate_mapping(ws);
   test_hh_spools(ws);
   test_hh_activity(ws);

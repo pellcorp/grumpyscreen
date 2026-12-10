@@ -310,11 +310,25 @@ void MmuPanel::create(lv_obj_t *parent) {
   lv_obj_set_width(status_label, LV_PCT(100));
   lv_obj_clear_flag(status_label, LV_OBJ_FLAG_CLICKABLE);
 
+  bypass_btn = std::make_unique<ButtonContainer>(header_row, Icons::NAV_BYPASS, "Bypass",
+                                                 &MmuPanel::_handle_bypass, this);
+  bypass_btn->use_plain();
+  bypass_btn->hide_label();
+  lv_obj_set_size(bypass_btn->get_container(), scale_r(HEADER_HEIGHT), LV_PCT(100));
+  // CHECKED follows the printer's state rather than toggling on a local tap.
+  auto *bypass_tile = bypass_btn->get_container();
+  lv_obj_set_style_bg_color(bypass_tile, col(WARNING), LV_STATE_CHECKED);
+  lv_obj_set_style_bg_opa(bypass_tile, LV_OPA_20, LV_STATE_CHECKED);
+  lv_obj_set_style_border_color(bypass_tile, col(WARNING), LV_STATE_CHECKED);
+  lv_obj_set_style_border_width(bypass_tile, border_w(), LV_STATE_CHECKED);
+  lv_obj_set_style_radius(bypass_tile, radius_sm(), 0);
+  lv_obj_set_style_img_recolor(bypass_btn->get_button(), col(WARNING), LV_STATE_CHECKED);
+
   if (open_spoolman) {
     spoolman_btn = std::make_unique<ButtonContainer>(header_row, Icons::NAV_SPOOLMAN, "Spoolman",
         [](lv_event_t *e) {
           auto *self = static_cast<MmuPanel *>(lv_event_get_user_data(e));
-          if (self->spoolman_available && self->open_spoolman) {
+          if (!self->bypass && self->spoolman_available && self->open_spoolman) {
             self->open_spoolman();
           }
         }, this);
@@ -925,6 +939,42 @@ void MmuPanel::populate() {
   }
   update_nav(total_pages);
 
+  if (backend != NULL && backend->can_set_bypass()) {
+    bypass_btn->enable();
+  } else {
+    bypass_btn->disable();
+  }
+  for (lv_obj_t *obj : {bypass_btn->get_container(), bypass_btn->get_button()}) {
+    if (bypass) {
+      lv_obj_add_state(obj, LV_STATE_CHECKED);
+    } else {
+      lv_obj_clear_state(obj, LV_STATE_CHECKED);
+    }
+  }
+  // Keep the active mode visible even when hardware temporarily prevents a
+  // change (printing, loaded filament, or a physical AFC bypass sensor).
+  lv_obj_set_style_img_recolor(bypass_btn->get_button(), bypass ? col(WARNING) : col(DISABLED),
+                              LV_STATE_CHECKED | LV_STATE_DISABLED);
+  for (lv_obj_t *obj : {status_bar, nav_prev_btn, nav_next_btn}) {
+    if (bypass) {
+      lv_obj_add_state(obj, LV_STATE_DISABLED);
+    } else {
+      lv_obj_clear_state(obj, LV_STATE_DISABLED);
+    }
+  }
+  lv_obj_set_style_opa(nav_row, bypass ? LV_OPA_40 : LV_OPA_COVER, 0);
+  if (spoolman_btn != NULL) {
+    if (bypass) {
+      spoolman_btn->disable();
+    } else {
+      spoolman_btn->enable();
+    }
+  }
+  if (bypass) {
+    close_edit(false);
+    tool_map.close();
+  }
+
   lv_color_t primary = theme_primary();
 
   // Populate visible cards
@@ -936,6 +986,12 @@ void MmuPanel::populate() {
 
     const MmuSlot &slot = slots[slot_idx];
     Card &card = visible_cards[c];
+    if (bypass) {
+      lv_obj_add_state(card.cont, LV_STATE_DISABLED);
+    } else {
+      lv_obj_clear_state(card.cont, LV_STATE_DISABLED);
+    }
+    lv_obj_set_style_opa(card.cont, bypass ? LV_OPA_40 : LV_OPA_COVER, 0);
     // which slot this card stands for changes with the page
     lv_obj_set_user_data(card.cont, (void*)(intptr_t)slot_idx);
 
@@ -1040,7 +1096,7 @@ void MmuPanel::populate() {
       }
       update_edit_preview();
     } else {
-      close_edit(); // slot disappeared on a klipper reconfig
+      close_edit(false); // slot disappeared on a klipper reconfig
     }
   }
 
@@ -1049,7 +1105,7 @@ void MmuPanel::populate() {
 
 bool MmuPanel::open_tool_map(const json &metadata, const std::string &filename,
                              std::function<void()> print) {
-  if (backend == NULL) {
+  if (backend == NULL || backend->bypass) {
     return false;
   }
   const std::vector<MmuFileTool> tools = mmu_file_tools(metadata);
@@ -1084,6 +1140,9 @@ void MmuPanel::consume(json &j) {
 }
 
 void MmuPanel::handle_card(lv_event_t *e) {
+  if (backend == NULL || bypass) {
+    return;
+  }
   lv_obj_t *card = lv_event_get_current_target(e);
   int idx = (int)(intptr_t)lv_obj_get_user_data(card);
   const lv_event_code_t code = lv_event_get_code(e);
@@ -1104,7 +1163,7 @@ void MmuPanel::handle_card(lv_event_t *e) {
 }
 
 void MmuPanel::pick_spool_for(int idx) {
-  if (backend == NULL || idx < 0 || (size_t)idx >= backend->slots.size()) {
+  if (backend == NULL || bypass || idx < 0 || (size_t)idx >= backend->slots.size()) {
     return;
   }
   if (!backend->can_assign_spool()) {
@@ -1119,7 +1178,7 @@ void MmuPanel::pick_spool_for(int idx) {
   const int current = backend->slots[idx].spool_id;
   pick_spool(lane, current, [this, idx, lane, current](int spool_id) {
     // the unit may have changed while the list was open
-    if (backend == NULL || !backend->can_assign_spool() || (size_t)idx >= backend->slots.size() ||
+    if (backend == NULL || backend->bypass || !backend->can_assign_spool() || (size_t)idx >= backend->slots.size() ||
         backend->slots[idx].name != lane) {
       return;
     }
@@ -1131,6 +1190,9 @@ void MmuPanel::pick_spool_for(int idx) {
 }
 
 void MmuPanel::handle_page_prev(lv_event_t *e) {
+  if (bypass) {
+    return;
+  }
   if (current_page > 0) {
     current_page--;
     populate();
@@ -1138,6 +1200,9 @@ void MmuPanel::handle_page_prev(lv_event_t *e) {
 }
 
 void MmuPanel::handle_page_next(lv_event_t *e) {
+  if (bypass) {
+    return;
+  }
   size_t total_pages = (slots.size() + CARDS_PER_PAGE - 1) / CARDS_PER_PAGE;
   if (current_page + 1 < total_pages) {
     current_page++;
@@ -1146,7 +1211,7 @@ void MmuPanel::handle_page_next(lv_event_t *e) {
 }
 
 void MmuPanel::handle_status_bar(lv_event_t *e) {
-  if (backend == NULL) {
+  if (backend == NULL || bypass) {
     return;
   }
   if (error_state) {
@@ -1154,11 +1219,22 @@ void MmuPanel::handle_status_bar(lv_event_t *e) {
   }
 }
 
+void MmuPanel::handle_bypass(lv_event_t *e) {
+  if (backend == NULL) {
+    return;
+  }
+  refresh();
+  if (backend->can_set_bypass()) {
+    backend->set_bypass(!backend->bypass);
+  }
+  populate();
+}
+
 // =========================================================================
 // FULL-SCREEN EDIT PANEL LIFECYCLE
 // =========================================================================
 void MmuPanel::open_edit(int idx) {
-  if (idx < 0 || (size_t)idx >= slots.size()) {
+  if (bypass || idx < 0 || (size_t)idx >= slots.size()) {
     return;
   }
   create_edit_screen(); // first tap on a card pays for it, as with the popouts
@@ -1178,7 +1254,7 @@ void MmuPanel::open_edit(int idx) {
   update_edit_preview();
 }
 
-void MmuPanel::close_edit() {
+void MmuPanel::close_edit(bool redraw) {
   edit_slot_idx = -1;
   edit_slot_name.clear();
   // popouts belong to the edit screen; never leave one stranded on top
@@ -1189,7 +1265,9 @@ void MmuPanel::close_edit() {
     lv_obj_add_flag(edit_panel_cont, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_background(edit_panel_cont);
   }
-  populate();
+  if (redraw) {
+    populate();
+  }
 }
 
 void MmuPanel::update_edit_preview() {
@@ -1348,7 +1426,7 @@ void MmuPanel::update_edit_preview() {
 }
 
 void MmuPanel::save_edit() {
-  if (backend == NULL || edit_slot_idx < 0 || (size_t)edit_slot_idx >= slots.size()) {
+  if (backend == NULL || bypass || edit_slot_idx < 0 || (size_t)edit_slot_idx >= slots.size()) {
     return;
   }
   const MmuSlot &slot = slots[edit_slot_idx];
@@ -1378,7 +1456,7 @@ void MmuPanel::handle_edit_action(lv_event_t *e) {
     save_edit();
     return;
   }
-  if (backend == NULL || edit_slot_idx < 0 || (size_t)edit_slot_idx >= slots.size()) {
+  if (backend == NULL || bypass || edit_slot_idx < 0 || (size_t)edit_slot_idx >= slots.size()) {
     return;
   }
   const MmuSlot &slot = slots[edit_slot_idx];

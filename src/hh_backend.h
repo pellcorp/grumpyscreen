@@ -26,6 +26,8 @@ class HhBackend : public MmuBackend {
   void set_material(int slot, const std::string &material) override;
   void set_backup(int slot, int backup) override;
   void reset_failure() override;
+  bool can_set_bypass() const override;
+  void set_bypass(bool enabled) override;
 
   // Happy Hare refuses filament motion mid-print (its own toolchanges drive it
   // then) and while it is paused waiting to be recovered.
@@ -72,6 +74,10 @@ class HhBackend : public MmuBackend {
   bool spoolman_pull = false;   // spoolman owns the gate map
   int num_tools = 0;            // ttg_map length
   bool filament_loaded = false; // in the extruder, from a gate or the bypass
+  bool filament_unloaded = false; // only a confirmed empty path may be selected
+  bool bypass_available = false;
+  int bypass_return_gate = 0;   // previous gate, or gate 0 after reconnecting in bypass
+  bool printing = false;       // Klipper can print directly from the bypass
   // from print_state: HH's own job state machine, not klipper's
   bool in_print = false;  // started | printing
   bool paused = false;    // paused | pause_locked, cleared by RESUME
