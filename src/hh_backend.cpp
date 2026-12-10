@@ -102,6 +102,7 @@ bool HhBackend::detect() {
     // re-runs on every klipper reconnect; nothing cached survives a reconfig
     spool_weights.clear();
     fetched_spool_ids.clear();
+    bypass_return_gate = 0;
   }
   return found;
 }
@@ -129,6 +130,10 @@ void HhBackend::refresh() {
   enabled = true;
   spoolman_pull = false;
   filament_loaded = false;
+  filament_unloaded = false;
+  bypass_available = false;
+  const auto &pstat = state->get_data("/printer_state/print_stats/state"_json_pointer);
+  printing = pstat == "printing";
   num_tools = 0;
 
   if (!mmu.is_object()) {
@@ -156,6 +161,14 @@ void HhBackend::refresh() {
   const bool changing = int_at(mmu, "next_tool", -1) >= 0;
   const bool tool_loaded = str_at(mmu, "filament") == "Loaded";
   filament_loaded = tool_loaded;
+  filament_unloaded = str_at(mmu, "filament") == "Unloaded";
+  const auto has_bypass = mmu.find("has_bypass");
+  bypass_available = has_bypass != mmu.end() && has_bypass->is_boolean() && has_bypass->get<bool>();
+  if (cur_gate >= 0 && cur_gate < num_gates) {
+    bypass_return_gate = cur_gate;
+  } else if (bypass_return_gate >= num_gates) {
+    bypass_return_gate = 0;
+  }
   const std::string action = str_at(mmu, "action");
   // MMU ENABLE=0 makes HH refuse every command; absent means enabled
   const auto en = mmu.find("enabled");
@@ -350,6 +363,20 @@ bool HhBackend::can_load(int slot) const {
   // until MMU_UNLOAD, which is the console's job -- no slot owns that filament.
   return motion_ok() && !(bypass && filament_loaded) && valid(slot) &&
          slots[slot].prepped && !slots[slot].tool_loaded;
+}
+
+bool HhBackend::can_set_bypass() const {
+  return motion_ok() && !printing && bypass_available && filament_unloaded && !slots.empty();
+}
+
+void HhBackend::set_bypass(bool enabled) {
+  if (!can_set_bypass() || enabled == bypass) {
+    return;
+  }
+  // BYPASS=0 also selects bypass in Happy Hare. Leaving it means selecting
+  // a real gate, without loading it or moving any filament automatically.
+  ws.gcode_script(enabled ? "MMU_SELECT BYPASS=1"
+                         : fmt::format("MMU_SELECT GATE={}", bypass_return_gate));
 }
 
 bool HhBackend::can_unload() const {

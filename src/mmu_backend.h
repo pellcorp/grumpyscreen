@@ -88,6 +88,11 @@ class MmuBackend {
   virtual void set_backup(int slot, int backup) = 0;              // -1 clears
   virtual void reset_failure() = 0;
 
+  // Bypass is a mode, not a slot. Follow the subscribed state after sending;
+  // a physical bypass sensor may make it read-only rather than switchable.
+  virtual bool can_set_bypass() const { return false; }
+  virtual void set_bypass(bool enabled) { (void)enabled; }
+
   // May the panel offer a verb right now? It greys the control when the answer
   // is false and never second-guesses a true, so this is where a vendor's own
   // rules live -- refusing during a print, in bypass, on an unfed slot. The

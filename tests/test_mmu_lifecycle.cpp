@@ -13,14 +13,15 @@
 struct Request {
   std::string method;
   std::function<void(json &)> callback;
+  json params;
 };
 static std::vector<Request> requests;
 KWebSocketClient::KWebSocketClient(hv::EventLoopPtr loop) : WebSocketClient(loop), id(0) {}
 KWebSocketClient::~KWebSocketClient() {}
 int KWebSocketClient::connect(const char *, std::function<void()>, std::function<void()>,
     std::function<void()>, std::function<void()>, std::function<void()>) { return 0; }
-int KWebSocketClient::send_jsonrpc(const std::string &method, const json &, std::function<void(json &)> cb) {
-  requests.push_back({method, std::move(cb)});
+int KWebSocketClient::send_jsonrpc(const std::string &method, const json &params, std::function<void(json &)> cb) {
+  requests.push_back({method, std::move(cb), params});
   return 1;
 }
 int KWebSocketClient::send_jsonrpc(const std::string &method, std::function<void(json &)> cb) {
@@ -142,7 +143,8 @@ static json printer_status(const char *object) {
   }
   if (object != nullptr && std::strcmp(object, "mmu") == 0) {
     status["mmu"] = {{"num_gates", 1}, {"gate_status", json::array({1})},
-                     {"ttg_map", json::array({0})}, {"action", "Idle"}};
+                     {"ttg_map", json::array({0})}, {"action", "Idle"},
+                     {"has_bypass", true}, {"filament", "Unloaded"}};
   }
   return status;
 }
@@ -157,6 +159,7 @@ static Request start_ready(Fixture &f, const char *object) {
     objects.push_back(object);
     if (std::strcmp(object, "AFC") == 0) {
       objects.push_back("AFC_lane lane1");
+      objects.push_back("filament_switch_sensor virtual_bypass");
     }
   }
   reply("printer.objects.list", {{"result", {{"objects", objects}}}});
@@ -330,6 +333,65 @@ static void test_mmu() {
     auto *edit = lv_obj_get_child(lv_scr_act(), -1);
     assert(!lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
     assert((find_label(edit, LV_SYMBOL_CLOSE) != nullptr) == entry.second->can_clear_colour());
+
+    auto *bypass_icon = find_icon(page, Icons::NAV_BYPASS);
+    assert(bypass_icon);
+    auto *bypass_button = lv_obj_get_parent(bypass_icon);
+    lv_obj_update_layout(page);
+    assert(lv_obj_get_x(bypass_button) < lv_obj_get_x(shortcut));
+    assert(!lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
+    assert(!lv_obj_has_state(bypass_button, LV_STATE_DISABLED));
+    lv_event_send(bypass_button, LV_EVENT_CLICKED, nullptr);
+    const auto command = take("printer.gcode.script");
+    assert(command.params["script"] == (std::strcmp(entry.first, "AFC") == 0
+        ? "SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=1" : "MMU_SELECT BYPASS=1"));
+    assert(!lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
+
+    auto update_bypass = [&](bool enabled) {
+      json status = std::strcmp(entry.first, "AFC") == 0
+          ? json{{"AFC", {{"bypass_state", enabled}}}}
+          : json{{"mmu", {{"tool", enabled ? -2 : 0}, {"gate", enabled ? -2 : 0}}}};
+      json delta = {{"params", json::array({status})}};
+      State::get_instance()->consume(delta);
+      f.mmu.consume(delta);
+    };
+    update_bypass(true);
+    assert(lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
+    assert(lv_obj_has_state(bypass_icon, LV_STATE_CHECKED));
+    assert(lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_has_state(card, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    assert(!f.mmu.open_tool_map(json::object(), "test.gcode", [] {}));
+    lv_event_send(card, LV_EVENT_CLICKED, nullptr);
+    lv_event_send(card, LV_EVENT_LONG_PRESSED, nullptr);
+    lv_event_send(shortcut, LV_EVENT_CLICKED, nullptr);
+    assert(lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_has_flag(browser(), LV_OBJ_FLAG_HIDDEN));
+
+    // Active remains highlighted when printing makes the toggle unavailable.
+    json printing = {{"params", json::array({{{"print_stats", {{"state", "printing"}}}}})}};
+    State::get_instance()->consume(printing);
+    f.mmu.consume(printing);
+    assert(lv_obj_has_state(bypass_button, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(bypass_icon, LV_STATE_CHECKED));
+    lv_event_send(bypass_button, LV_EVENT_CLICKED, nullptr);
+    assert(!pending("printer.gcode.script"));
+    printing["params"][0]["print_stats"]["state"] = "standby";
+    State::get_instance()->consume(printing);
+    f.mmu.consume(printing);
+    assert(!lv_obj_has_state(bypass_button, LV_STATE_DISABLED));
+    lv_event_send(bypass_button, LV_EVENT_CLICKED, nullptr);
+    const auto leave_bypass = take("printer.gcode.script");
+    assert(leave_bypass.params["script"] == (std::strcmp(entry.first, "AFC") == 0
+        ? "SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=0" : "MMU_SELECT GATE=0"));
+    assert(lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
+    update_bypass(false);
+    assert(!lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
+    assert(!lv_obj_has_state(card, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    lv_event_send(card, LV_EVENT_CLICKED, nullptr);
+    assert(!lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
+
     f.mmu.pick_spool("S1", -1, [&](int) { picked = true; });
     disconnect(f);
     assert(f.main.home_active() && f.disabled(1));

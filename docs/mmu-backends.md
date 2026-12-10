@@ -36,6 +36,7 @@ arrives via the subscription. `slot` is an index into `slots`.
 | `void set_material(int slot, const std::string &material)` | |
 | `void set_backup(int slot, int backup)` | `backup` is a slot index, `-1` clears |
 | `void reset_failure()` | clear the error state / resume |
+| `void set_bypass(bool enabled)` | optional; select or leave bypass without loading filament. Default does nothing; only offered when `can_set_bypass()` |
 
 The panel closes the edit screen on `load` and `unload` and waits for
 `loaded_slot` to follow, so a backend that only moved a selector here would
@@ -48,7 +49,7 @@ in the verbs — `AfcBackend::lane_id()`.
 
 ### Permissions
 
-Six have defaults you can leave alone; `can_*` is where your own rules live.
+These have defaults you can leave alone; `can_*` is where your own rules live.
 
 | Method | Default | Override to say |
 |---|---|---|
@@ -57,6 +58,7 @@ Six have defaults you can leave alone; `can_*` is where your own rules live.
 | `bool can_eject(int slot) const` | slot has filament, unit not busy | |
 | `bool can_set_backup(int slot) const` | more than one slot | |
 | `bool can_clear_colour() const` | true | false if `set_colour(slot, "")` would not really clear it; the panel then drops its clear control |
+| `bool can_set_bypass() const` | false | the bypass mode may be changed now, including any hardware and filament-path requirements |
 | `void dismiss_message()` | does nothing | see below |
 
 The panel greys a control when the answer is false and never second-guesses a
@@ -70,6 +72,21 @@ reset is not a unit that should be taking motion commands.
 Two gates stay in the panel and are not yours to relax: unload is offered on
 the loaded slot only, and a slot must be unloaded before it can be ejected.
 Those protect the nozzle rather than model a vendor.
+
+The header's bypass toggle sits immediately left of Spoolman. It uses one icon,
+with a checked highlight following the backend's reported `bypass` state, even
+when the toggle is unavailable. While bypass is active, the other MMU controls
+are disabled and slot editors and tool mapping are closed.
+
+AFC toggles `SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=0|1` only when
+that virtual sensor is present, no physical `bypass` sensor is configured, no
+lane is loaded, and AFC is idle outside a print. Physical bypass is read-only.
+Happy Hare requires `has_bypass`, an enabled idle MMU outside a print, and
+confirmed `Unloaded` filament. Entering sends `MMU_SELECT BYPASS=1`; leaving
+selects the previous gate, or gate 0 after reconnecting in bypass. `BYPASS=0`
+also selects bypass in Happy Hare, so it is not an off command. Unload through
+the printer's existing controls before changing modes; the toggle never unloads
+automatically.
 
 `dismiss_message()` matters only if your vendor holds messages in a queue of
 its own: an unacknowledged message sits at the head and hides every later one,
