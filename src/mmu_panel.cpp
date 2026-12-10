@@ -328,7 +328,7 @@ void MmuPanel::create(lv_obj_t *parent) {
     spoolman_btn = std::make_unique<ButtonContainer>(header_row, Icons::NAV_SPOOLMAN, "Spoolman",
         [](lv_event_t *e) {
           auto *self = static_cast<MmuPanel *>(lv_event_get_user_data(e));
-          if (!self->bypass && self->spoolman_available && self->open_spoolman) {
+          if (self->spoolman_available && self->open_spoolman) {
             self->open_spoolman();
           }
         }, this);
@@ -963,13 +963,6 @@ void MmuPanel::populate() {
     }
   }
   lv_obj_set_style_opa(nav_row, bypass ? LV_OPA_40 : LV_OPA_COVER, 0);
-  if (spoolman_btn != NULL) {
-    if (bypass) {
-      spoolman_btn->disable();
-    } else {
-      spoolman_btn->enable();
-    }
-  }
   if (bypass) {
     close_edit(false);
     tool_map.close();
