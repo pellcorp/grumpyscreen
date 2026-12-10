@@ -360,13 +360,18 @@ static void test_mmu() {
     assert(lv_obj_has_state(bypass_icon, LV_STATE_CHECKED));
     assert(lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
     assert(lv_obj_has_state(card, LV_STATE_DISABLED));
-    assert(lv_obj_has_state(shortcut, LV_STATE_DISABLED));
+    assert(!lv_obj_has_state(shortcut, LV_STATE_DISABLED));
     assert(!f.mmu.open_tool_map(json::object(), "test.gcode", [] {}));
     lv_event_send(card, LV_EVENT_CLICKED, nullptr);
     lv_event_send(card, LV_EVENT_LONG_PRESSED, nullptr);
-    lv_event_send(shortcut, LV_EVENT_CLICKED, nullptr);
     assert(lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
     assert(lv_obj_has_flag(browser(), LV_OBJ_FLAG_HIDDEN));
+    lv_event_send(shortcut, LV_EVENT_CLICKED, nullptr);
+    assert(lv_obj_is_visible(browser()));
+    lv_event_send(back, LV_EVENT_CLICKED, nullptr);
+    assert(lv_obj_has_flag(browser(), LV_OBJ_FLAG_HIDDEN));
+    assert(lv_obj_has_state(card, LV_STATE_DISABLED));
+    assert(lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
 
     // Active remains highlighted when printing makes the toggle unavailable.
     json printing = {{"params", json::array({{{"print_stats", {{"state", "printing"}}}}})}};

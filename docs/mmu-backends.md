@@ -75,8 +75,10 @@ Those protect the nozzle rather than model a vendor.
 
 The header's bypass toggle sits immediately left of Spoolman. It uses one icon,
 with a checked highlight following the backend's reported `bypass` state, even
-when the toggle is unavailable. While bypass is active, the other MMU controls
-are disabled and slot editors and tool mapping are closed.
+when the toggle is unavailable. While bypass is active, the slot controls and
+page navigation are disabled and slot editors and tool mapping are closed.
+The Spoolman shortcut remains available for browsing spools and selecting the
+active spool for single-spool printing.
 
 AFC toggles `SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=0|1` only when
 that virtual sensor is present, no physical `bypass` sensor is configured, no
