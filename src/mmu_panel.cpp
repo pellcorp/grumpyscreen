@@ -730,6 +730,7 @@ void MmuPanel::clear() {
 }
 
 void MmuPanel::refresh() {
+  const bool was_bypass = bypass;
   slots.clear();
   loaded_idx = -1;
   activity = MmuActivity::Idle;
@@ -754,6 +755,9 @@ void MmuPanel::refresh() {
   bypass = backend->bypass;
   spoolman_active = backend->spoolman;
   weight_active = backend->weight_tracked;
+  if (bypass != was_bypass && bypass_changed) {
+    bypass_changed(bypass);
+  }
 
   // Stop suppressing as soon as the backend reports something else. Only
   // clearing on an empty message would swallow a repeat: a queue-backed

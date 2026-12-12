@@ -18,6 +18,7 @@ class ExtruderPanel : public NotifyConsumer {
 
   void foreground();
   void background();
+  void set_load_unload_available(bool available);
   lv_obj_t *get_container() { return panel_cont; }
   void consume(json &j);
   void handle_callback(lv_event_t *e);
@@ -54,6 +55,7 @@ class ExtruderPanel : public NotifyConsumer {
   lv_obj_t *tabview;
   lv_obj_t *load_tab;
   lv_obj_t *extrude_tab;
+  bool load_unload_available = true;
 #ifndef COSMOS
   // each readout shares its row with an extruder picker, shown only when
   // there is more than one

@@ -72,6 +72,11 @@ MainPanel::MainPanel(KWebSocketClient &websocket,
     return Config::get_instance()->get<bool>("/ui/prompt_emergency_stop");
   });
     ws.register_notify_update(this);
+    if (mmu_panel != NULL) {
+      mmu_panel->bypass_changed = [this](bool bypass) {
+        extruder_panel.set_load_unload_available(!mmu_available || bypass);
+      };
+    }
     if (mmu_panel != NULL && spoolman_panel != NULL) {
       mmu_panel->open_spoolman = [this]() { spoolman_panel->foreground(); };
       mmu_panel->pick_spool = [this](const std::string &lane, int current, std::function<void(int)> done) {
@@ -783,6 +788,7 @@ void MainPanel::enable_mmu() {
   }
   mmu_panel->create(filament_tab);
   mmu_available = true;
+  extruder_panel.set_load_unload_available(false);
   update_filament_tab();
 }
 
@@ -798,6 +804,7 @@ void MainPanel::disable_mmu() {
   const bool was_available = mmu_available;
   mmu_panel->clear();
   mmu_available = false;
+  extruder_panel.set_load_unload_available(true);
   if (spoolman_panel != NULL) {
     spoolman_panel->background();
   }
