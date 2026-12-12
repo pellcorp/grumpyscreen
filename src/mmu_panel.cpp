@@ -152,7 +152,7 @@ static void paint_used_arc(lv_obj_t *arc, int remaining_pct) {
 // two colours near enough that a ring of one round a disc of the other would
 // not read as a ring: the channel differences summed, on a 0..765 scale
 // The spool shows what is in the lane, never whether it is the loaded one:
-// that is the lane's own accent border and its accent tool label, and a third
+// that is the lane's own accent fill and its accent tool label, and a third
 // marker on the same card only competes with them.
 static void paint_spool_icon(lv_obj_t *spool, lv_obj_t *hole, lv_color_t colour,
                              bool colour_valid, bool has_filament) {
@@ -1016,10 +1016,9 @@ void MmuPanel::populate() {
     }
     lv_label_set_text(card.material, mat_line.c_str());
 
-    // the loaded lane outlines itself in the accent, a step heavier than the
-    // hairline the others wear
-    lv_obj_set_style_border_color(card.cont, slot.tool_loaded ? primary : col(BORDER), 0);
-    lv_obj_set_style_border_width(card.cont, slot.tool_loaded ? scale_r(2) : border_w(), 0);
+    // Highlight the whole loaded lane like a temperature row being edited.
+    lv_obj_set_style_bg_color(card.cont, slot.tool_loaded
+        ? lv_color_mix(primary, col(SURFACE), LV_OPA_30) : tile_bg(), 0);
   }
 
   // Detailed messages use the same top overlay as Klipper errors, even on
