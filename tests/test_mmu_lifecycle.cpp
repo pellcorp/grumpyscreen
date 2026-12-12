@@ -104,6 +104,40 @@ static void select_page(lv_obj_t *tabs, uint16_t index) {
   lv_obj_update_layout(tabs);
 }
 
+static lv_obj_t *extruder_tabview() {
+  auto *obj = find_label(lv_scr_act(), "Load");
+  assert(obj);
+  while (!lv_obj_check_type(obj, &lv_tabview_class)) {
+    obj = lv_obj_get_parent(obj);
+    assert(obj);
+  }
+  return obj;
+}
+
+static void check_extruder_tabs(lv_obj_t *tabs, bool load_available) {
+  auto *content = lv_tabview_get_content(tabs);
+  auto *buttons = lv_tabview_get_tab_btns(tabs);
+  auto *load_page = lv_obj_get_child(content, 0);
+  auto *extrude_page = lv_obj_get_child(content, 1);
+  assert(find_label(load_page, "Load") && find_label(load_page, "Unload"));
+  assert(find_label(extrude_page, "Extrude") && find_label(extrude_page, "Retract"));
+  assert(!lv_obj_has_flag(load_page, LV_OBJ_FLAG_HIDDEN));
+  assert(!lv_obj_has_flag(extrude_page, LV_OBJ_FLAG_HIDDEN));
+  assert(std::strcmp(lv_btnmatrix_get_btn_text(buttons, 0), "Load / Unload") == 0);
+  assert(std::strcmp(lv_btnmatrix_get_btn_text(buttons, 1), "Extrude / Retract") == 0);
+  assert(!lv_btnmatrix_has_btn_ctrl(buttons, 0, LV_BTNMATRIX_CTRL_HIDDEN));
+  assert(!lv_btnmatrix_has_btn_ctrl(buttons, 1, LV_BTNMATRIX_CTRL_HIDDEN));
+  assert(lv_btnmatrix_has_btn_ctrl(buttons, 0, LV_BTNMATRIX_CTRL_DISABLED) == !load_available);
+  assert(!lv_btnmatrix_has_btn_ctrl(buttons, 1, LV_BTNMATRIX_CTRL_DISABLED));
+  assert(lv_obj_has_flag(content, LV_OBJ_FLAG_SCROLLABLE) == load_available);
+  for (const char *action : {"Load", "Unload"}) {
+    assert(lv_obj_has_state(lv_obj_get_parent(find_label(load_page, action)), LV_STATE_DISABLED) == !load_available);
+  }
+  if (!load_available) {
+    assert(lv_tabview_get_tab_act(tabs) == 1);
+  }
+}
+
 struct Fixture {
   KWebSocketClient ws{nullptr};
   std::mutex lock;
@@ -273,6 +307,8 @@ static void test_spoolman() {
 
 static void test_mmu() {
   Fixture f;
+  auto *extruder_tabs = extruder_tabview();
+  check_extruder_tabs(extruder_tabs, true);
   assert(lv_obj_get_child_cnt(f.pages()) == 4);
   auto *console_page = lv_obj_get_child(f.pages(), 2);
   auto on = components(true);
@@ -288,6 +324,7 @@ static void test_mmu() {
   backends.push_back({"AFC", &f.afc});
 #endif
   lv_obj_t *page = nullptr;
+  bool exercise_extruder_actions = true;
   for (const auto &entry : backends) {
     select_page(f.tabs(), lv_obj_get_index(console_page));
     auto spoolman = start_ready(f, entry.first);
@@ -300,7 +337,24 @@ static void test_mmu() {
     assert(lv_obj_get_child(f.pages(), 1) == page);
     assert(lv_obj_get_parent(browser()) == lv_scr_act());
     assert(!find_icon(page, Icons::REFRESH_IMG));
+    check_extruder_tabs(extruder_tabs, false);
     finish_ready(f, entry.first);
+    check_extruder_tabs(extruder_tabs, false);
+    select_page(f.tabs(), 0);
+    auto *home = lv_obj_get_child(f.pages(), 0);
+    auto *extruder_button = lv_obj_get_parent(find_label(home, "Extruder"));
+    lv_event_send(extruder_button, LV_EVENT_CLICKED, nullptr);
+    assert(lv_obj_get_child(lv_scr_act(), -1) == lv_obj_get_parent(extruder_tabs));
+    assert(lv_tabview_get_tab_act(extruder_tabs) == 1);
+    if (exercise_extruder_actions) {
+      auto *extrude_page = lv_obj_get_child(lv_tabview_get_content(extruder_tabs), 1);
+      lv_event_send(lv_obj_get_parent(find_label(extrude_page, "Extrude")), LV_EVENT_CLICKED, nullptr);
+      take("printer.gcode.script"); // Manual extrusion stays available with an MMU.
+    }
+    for (const char *action : {"Load", "Unload"}) {
+      lv_event_send(lv_obj_get_parent(find_label(extruder_tabs, action)), LV_EVENT_CLICKED, nullptr);
+    }
+    assert(!pending("printer.gcode.script"));
     select_page(f.tabs(), 1);
     auto *spoolman_icon = find_icon(page, Icons::NAV_SPOOLMAN);
     assert(spoolman_icon);
@@ -346,6 +400,7 @@ static void test_mmu() {
     assert(command.params["script"] == (std::strcmp(entry.first, "AFC") == 0
         ? "SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=1" : "MMU_SELECT BYPASS=1"));
     assert(!lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
+    check_extruder_tabs(extruder_tabs, false); // Wait for the printer's reply.
 
     auto update_bypass = [&](bool enabled) {
       json status = std::strcmp(entry.first, "AFC") == 0
@@ -356,6 +411,17 @@ static void test_mmu() {
       f.mmu.consume(delta);
     };
     update_bypass(true);
+    check_extruder_tabs(extruder_tabs, true);
+    // Opening in bypass defaults to Load / Unload, as on a single-spool printer.
+    select_page(f.tabs(), 0);
+    lv_event_send(extruder_button, LV_EVENT_CLICKED, nullptr);
+    assert(lv_tabview_get_tab_act(extruder_tabs) == 0);
+    if (exercise_extruder_actions) {
+      lv_event_send(lv_obj_get_parent(find_label(extruder_tabs, "Load")), LV_EVENT_CLICKED, nullptr);
+      take("printer.gcode.script");
+      exercise_extruder_actions = false;
+    }
+    select_page(f.tabs(), 1);
     assert(lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
     assert(lv_obj_has_state(bypass_icon, LV_STATE_CHECKED));
     assert(lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
@@ -390,7 +456,13 @@ static void test_mmu() {
     assert(leave_bypass.params["script"] == (std::strcmp(entry.first, "AFC") == 0
         ? "SET_FILAMENT_SENSOR SENSOR=virtual_bypass ENABLE=0" : "MMU_SELECT GATE=0"));
     assert(lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
+    select_page(f.tabs(), 0);
+    lv_event_send(extruder_button, LV_EVENT_CLICKED, nullptr);
+    assert(lv_tabview_get_tab_act(extruder_tabs) == 0);
     update_bypass(false);
+    check_extruder_tabs(extruder_tabs, false);
+    assert(lv_obj_get_child(lv_scr_act(), -1) == lv_obj_get_parent(extruder_tabs));
+    select_page(f.tabs(), 1);
     assert(!lv_obj_has_state(bypass_button, LV_STATE_CHECKED));
     assert(!lv_obj_has_state(card, LV_STATE_DISABLED));
     assert(!lv_obj_has_state(shortcut, LV_STATE_DISABLED));
@@ -399,6 +471,7 @@ static void test_mmu() {
 
     f.mmu.pick_spool("S1", -1, [&](int) { picked = true; });
     disconnect(f);
+    check_extruder_tabs(extruder_tabs, true);
     assert(f.main.home_active() && f.disabled(1));
     assert(lv_obj_has_flag(edit, LV_OBJ_FLAG_HIDDEN));
     assert(!picked && lv_obj_has_flag(browser(), LV_OBJ_FLAG_HIDDEN));
@@ -407,6 +480,20 @@ static void test_mmu() {
     spoolman.callback(on);
     assert(f.disabled(1) && lv_obj_has_flag(shortcut, LV_OBJ_FLAG_HIDDEN));
     assert(!f.mmu.open_tool_map(json::object(), "test.gcode", [] {}));
+
+    // A reconnect can begin in bypass, before any live bypass notification.
+    auto already_bypassed = start_ready(f, entry.first);
+    already_bypassed.callback(off);
+    auto status = printer_status(entry.first);
+    if (std::strcmp(entry.first, "AFC") == 0) {
+      status["AFC"]["bypass_state"] = true;
+    } else {
+      status["mmu"]["tool"] = -2;
+      status["mmu"]["gate"] = -2;
+    }
+    reply("printer.objects.subscribe", {{"result", {{"status", status}}}});
+    check_extruder_tabs(extruder_tabs, true);
+    disconnect(f);
   }
 
   if (page != nullptr) {
@@ -414,6 +501,7 @@ static void test_mmu() {
     auto disappeared = start_ready(f, nullptr);
     disappeared.callback(on);
     finish_ready(f, nullptr);
+    check_extruder_tabs(extruder_tabs, true);
     assert(lv_obj_get_child(f.pages(), 1) == page && f.disabled(1));
     assert(lv_obj_get_child_cnt(f.pages()) == 5);
     assert(lv_obj_get_parent(browser()) == lv_scr_act());

@@ -47,6 +47,8 @@ class MmuPanel : public NotifyConsumer {
   // for none), and what to call with the chosen spool (-1 clears)
   std::function<void(const std::string &, int, std::function<void(int)>)> pick_spool;
   std::function<void()> open_spoolman;
+  // Called with lv_lock held when the printer reports a bypass change.
+  std::function<void(bool)> bypass_changed;
   void set_spoolman_available(bool available);
 
   // build the UI into the MMU tab. caller must hold lv_lock.

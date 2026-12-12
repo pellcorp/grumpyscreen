@@ -253,8 +253,31 @@ void ExtruderPanel::foreground() {
 #ifndef COSMOS
   refresh_extruders();
 #endif
-  lv_tabview_set_act(tabview, lv_obj_get_index(load_tab), LV_ANIM_OFF);
+  lv_tabview_set_act(tabview, lv_obj_get_index(load_unload_available ? load_tab : extrude_tab), LV_ANIM_OFF);
   lv_obj_move_foreground(panel_cont);
+}
+
+void ExtruderPanel::set_load_unload_available(bool available) {
+  if (load_unload_available == available) {
+    return;
+  }
+  load_unload_available = available;
+  auto *content = lv_tabview_get_content(tabview);
+  auto *buttons = lv_tabview_get_tab_btns(tabview);
+  const auto load_index = lv_obj_get_index(load_tab);
+  if (available) {
+    lv_btnmatrix_clear_btn_ctrl(buttons, load_index, LV_BTNMATRIX_CTRL_DISABLED);
+    lv_obj_add_flag(content, LV_OBJ_FLAG_SCROLLABLE);
+    load_btn.enable();
+    unload_btn.enable();
+  } else {
+    lv_btnmatrix_set_btn_ctrl(buttons, load_index, LV_BTNMATRIX_CTRL_DISABLED);
+    // A swipe must not select the disabled tab either.
+    lv_obj_clear_flag(content, LV_OBJ_FLAG_SCROLLABLE);
+    load_btn.disable();
+    unload_btn.disable();
+    lv_tabview_set_act(tabview, lv_obj_get_index(extrude_tab), LV_ANIM_OFF);
+  }
 }
 
 void ExtruderPanel::background() {
@@ -401,6 +424,9 @@ void ExtruderPanel::handle_callback(lv_event_t *e) {
     
   } else if (lv_event_get_code(e) == LV_EVENT_CLICKED) {
     lv_obj_t *btn = lv_event_get_current_target(e);
+    if (!load_unload_available && (btn == load_btn.get_container() || btn == unload_btn.get_container())) {
+      return;
+    }
     if (btn == load_back_btn.get_container() || btn == extrude_back_btn.get_container()) {
       background();
       return;
