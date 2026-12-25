@@ -88,6 +88,18 @@ static lv_obj_t *find_icon(lv_obj_t *parent, const lv_img_dsc_t *source) {
   return nullptr;
 }
 
+static lv_obj_t *find_table(lv_obj_t *parent) {
+  if (lv_obj_check_type(parent, &lv_table_class)) {
+    return parent;
+  }
+  for (uint32_t i = 0; i < lv_obj_get_child_cnt(parent); ++i) {
+    if (auto *found = find_table(lv_obj_get_child(parent, i))) {
+      return found;
+    }
+  }
+  return nullptr;
+}
+
 static lv_obj_t *main_tabview() {
   for (uint32_t i = 0; i < lv_obj_get_child_cnt(lv_scr_act()); ++i) {
     auto *child = lv_obj_get_child(lv_scr_act(), i);
@@ -226,6 +238,37 @@ static const char *supported_object() {
 #endif
 }
 
+// Spool names come from Spoolman in any language, so the list needs the
+// Cyrillic fallback. The glyphs are compiled in for the build's own panel size.
+static void check_spool_names() {
+  auto spools = take("server.spoolman.proxy");
+  const std::string name = "Хаки, жёлтый, Перехідний";
+  json data = {{"result", json::array({{{"id", 4}, {"remaining_weight", 700.0},
+      {"filament", {{"name", name}, {"material", "PETG"}, {"vendor", {{"name", "3DPlast"}}}}}}})}};
+  spools.callback(data);
+  auto *table = find_table(browser());
+  assert(table && std::string(lv_table_get_cell_value(table, 1, 1)).find(name) != std::string::npos);
+#ifdef GUPPY_SMALL_SCREEN
+  const bool native_size = lv_disp_get_hor_res(nullptr) == 480;
+#else
+  const bool native_size = lv_disp_get_hor_res(nullptr) == 800;
+#endif
+  if (!native_size) {
+    return;
+  }
+  const auto *font = lv_obj_get_style_text_font(table, LV_PART_ITEMS);
+  for (uint32_t letter : {0x0401, 0x0404, 0x0407, 0x0410, 0x042F, 0x0436, 0x0451, 0x0456, 0x0491}) {
+    lv_font_glyph_dsc_t glyph;
+    assert(lv_font_get_glyph_dsc(font, &glyph, letter, 0) && !glyph.is_placeholder);
+    assert(lv_font_get_glyph_bitmap(glyph.resolved_font, letter));
+  }
+  for (uint32_t letter : {0x41, 0x30, 0xF04B}) {  // 'A', '0' and LV_SYMBOL_PLAY
+    lv_font_glyph_dsc_t glyph;
+    assert(lv_font_get_glyph_dsc(font, &glyph, letter, 0) && !glyph.is_placeholder);
+    assert(glyph.resolved_font == font);  // ASCII and icons keep the base font.
+  }
+}
+
 static void test_spoolman() {
   Fixture f;
   assert(lv_obj_get_child_cnt(f.pages()) == 4);
@@ -275,6 +318,7 @@ static void test_spoolman() {
 
   select_page(f.tabs(), 1);
   assert(lv_obj_is_visible(browser()));
+  check_spool_names();
   assert(!lv_obj_is_visible(lv_obj_get_parent(find_label(browser(), "Back"))));
   disconnect(f);
   assert(f.main.home_active() && f.disabled(1));

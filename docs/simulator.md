@@ -88,8 +88,9 @@ Useful `SIM_ARGS` flags (`python3 tools/fake_moonraker.py --help` lists all):
 
 The Network tab decodes WPA's escaped UTF-8 names for display and keeps the
 original SSID bytes when selecting or connecting. Non-text SSIDs keep their
-escaped display form. Cyrillic fallback glyphs are applied only to Wi-Fi
-network names in the list, connection title and delete confirmation: sizes
+escaped display form. Cyrillic fallback glyphs (`Theme::name_font`) are
+applied only to Wi-Fi network names in the list, connection title and delete
+confirmation, and to the Spoolman list: sizes
 12/16/18 on small screens and 20/26/28 on normal screens. Each build includes
 only its three Cyrillic font sizes. Other scripts still need matching font
 glyphs. Regenerate these assets with `python3 tools/make_ui_fonts.py`

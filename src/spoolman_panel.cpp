@@ -93,7 +93,8 @@ SpoolmanPanel::SpoolmanPanel(KWebSocketClient &c, std::mutex &l)
   manage_scroll(spool_table);
   // rows tall enough to tap: the theme pads cells by a gap, these action
   // columns need a finger's worth
-  const lv_font_t *cell_font = lv_obj_get_style_text_font(spool_table, LV_PART_ITEMS);
+  const lv_font_t *cell_font = name_font(12);  // vendor and filament names may be Cyrillic
+  lv_obj_set_style_text_font(spool_table, cell_font, LV_PART_ITEMS);
   lv_obj_set_style_pad_ver(spool_table, (touch_h() - lv_font_get_line_height(cell_font)) / 2, LV_PART_ITEMS);
 
   lv_table_set_col_cnt(spool_table, 8);

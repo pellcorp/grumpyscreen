@@ -12,6 +12,18 @@
 #include <iterator>
 #include <cstdlib>
 
+#ifndef OS_ANDROID
+#ifdef GUPPY_SMALL_SCREEN
+LV_FONT_DECLARE(montserrat_extended_12);
+LV_FONT_DECLARE(montserrat_extended_16);
+LV_FONT_DECLARE(montserrat_extended_18);
+#else
+LV_FONT_DECLARE(montserrat_extended_20);
+LV_FONT_DECLARE(montserrat_extended_26);
+LV_FONT_DECLARE(montserrat_extended_28);
+#endif
+#endif
+
 namespace Theme {
 
 namespace {
@@ -128,6 +140,36 @@ const lv_font_t *scale_font(int px) {
     }
   }
   return fonts[sizeof(fonts) / sizeof(fonts[0]) - 1].font;
+}
+
+const lv_font_t *name_font(int px) {
+  const auto *base = scale_font(px);
+#ifndef OS_ANDROID
+  const auto extend = [](const lv_font_t &font, const lv_font_t &fallback) {
+    auto extended = font;
+    extended.fallback = &fallback;
+    return extended;
+  };
+  struct Font { const lv_font_t *base; lv_font_t extended; };
+  // Keep the original metrics, symbols and ASCII kerning for each font.
+  static const Font fonts[] = {
+#ifdef GUPPY_SMALL_SCREEN
+    {&lv_font_montserrat_12, extend(lv_font_montserrat_12, montserrat_extended_12)},
+    {&lv_font_montserrat_16, extend(lv_font_montserrat_16, montserrat_extended_16)},
+    {&lv_font_montserrat_18, extend(lv_font_montserrat_18, montserrat_extended_18)},
+#else
+    {&lv_font_montserrat_20, extend(lv_font_montserrat_20, montserrat_extended_20)},
+    {&lv_font_montserrat_26, extend(lv_font_montserrat_26, montserrat_extended_26)},
+    {&lv_font_montserrat_28, extend(lv_font_montserrat_28, montserrat_extended_28)},
+#endif
+  };
+  for (const auto &font : fonts) {
+    if (font.base == base) {
+      return &font.extended;
+    }
+  }
+#endif
+  return base;
 }
 
 int gap() {

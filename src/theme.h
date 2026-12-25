@@ -63,6 +63,10 @@ int scale_r(int px);
 // Small printers carry 12/14/16/18/22; normal printers carry 16/20/24/26/28.
 // At 800x480, 10/12/14/16/18 map to 16/20/24/26/28.
 const lv_font_t *scale_font(int px);
+// scale_font() with a Cyrillic fallback, for names the user typed elsewhere:
+// Wi-Fi networks and spools. Only sizes 12, 16 and 18 carry the extra glyphs;
+// any other size returns the plain font.
+const lv_font_t *name_font(int px);
 
 // the one spacing token: screen edges, headers, rows, cards. Also the default
 // child gap of every row and screen, so nothing needs to set pad_row/pad_column

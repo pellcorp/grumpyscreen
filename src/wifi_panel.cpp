@@ -20,46 +20,7 @@ extern "C" {
 
 namespace sp = subprocess;
 
-#ifdef GUPPY_SMALL_SCREEN
-LV_FONT_DECLARE(montserrat_extended_12);
-LV_FONT_DECLARE(montserrat_extended_16);
-LV_FONT_DECLARE(montserrat_extended_18);
-#else
-LV_FONT_DECLARE(montserrat_extended_20);
-LV_FONT_DECLARE(montserrat_extended_26);
-LV_FONT_DECLARE(montserrat_extended_28);
-#endif
-
 namespace {
-
-const lv_font_t *ssid_font(int px) {
-  const auto *base = Theme::scale_font(px);
-  const auto extend = [](const lv_font_t &font, const lv_font_t &fallback) {
-    auto extended = font;
-    extended.fallback = &fallback;
-    return extended;
-  };
-  struct Font { const lv_font_t *base; lv_font_t extended; };
-  // Only the network list, connection title and delete message need Cyrillic.
-  // Keep the original metrics, symbols and ASCII kerning for each font.
-  static const Font fonts[] = {
-#ifdef GUPPY_SMALL_SCREEN
-    {&lv_font_montserrat_12, extend(lv_font_montserrat_12, montserrat_extended_12)},
-    {&lv_font_montserrat_16, extend(lv_font_montserrat_16, montserrat_extended_16)},
-    {&lv_font_montserrat_18, extend(lv_font_montserrat_18, montserrat_extended_18)},
-#else
-    {&lv_font_montserrat_20, extend(lv_font_montserrat_20, montserrat_extended_20)},
-    {&lv_font_montserrat_26, extend(lv_font_montserrat_26, montserrat_extended_26)},
-    {&lv_font_montserrat_28, extend(lv_font_montserrat_28, montserrat_extended_28)},
-#endif
-  };
-  for (const auto &font : fonts) {
-    if (font.base == base) {
-      return &font.extended;
-    }
-  }
-  return base;
-}
 
 std::string ssid_bytes(const std::string &encoded) {
   std::vector<unsigned char> bytes(encoded.size() + 1);
@@ -177,7 +138,7 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
   lv_obj_clear_flag(ethernet_table, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_size(wifi_table, LV_PCT(100), 0);
   lv_obj_set_flex_grow(wifi_table, 1);
-  lv_obj_set_style_text_font(wifi_table, ssid_font(12), LV_PART_ITEMS);
+  lv_obj_set_style_text_font(wifi_table, Theme::name_font(12), LV_PART_ITEMS);
   for (auto *table : {ethernet_table, wifi_table}) {
     lv_obj_add_flag(table, LV_OBJ_FLAG_HIDDEN);
     lv_table_set_col_width(table, STATUS_COL, Theme::scale_w(180));
@@ -212,7 +173,7 @@ WifiPanel::WifiPanel(std::mutex &l, const WifiPanelOptions &options)
 
   lv_obj_set_width(credential_title, LV_PCT(100));
   lv_obj_set_style_text_align(credential_title, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(credential_title, ssid_font(18), 0);
+  lv_obj_set_style_text_font(credential_title, Theme::name_font(18), 0);
 
   lv_obj_set_width(credential_status, LV_PCT(100));
   lv_obj_set_style_text_align(credential_status, LV_TEXT_ALIGN_CENTER, 0);
@@ -495,7 +456,7 @@ void WifiPanel::handle_callback(lv_event_t *e) {
       opts.highlighted_button_idx = 0;  // deleting is the destructive choice
       opts.result_cb = _remove_network;
       opts.user_data = this;
-      opts.body_font = ssid_font(16);
+      opts.body_font = Theme::name_font(16);
       create_configurable_dialog(lv_layer_top(), "Forget network", fmt::format("Delete {}?", ssid_label(selected_network)).c_str(), opts);
     } else {
       stop_ip_poll();
