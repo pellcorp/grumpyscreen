@@ -48,7 +48,7 @@ class ExcludeObjectPanel : public NotifyConsumer {
   lv_obj_t *panel_cont;
   lv_obj_t *canvas;
   lv_coord_t canvas_dim;
-  lv_color_t *canvas_buf;
+  lv_color_t *canvas_buf = NULL;
   lv_obj_t *info_cont;
   lv_obj_t *status_label;
   lv_obj_t *zoom_row;
@@ -87,6 +87,8 @@ class ExcludeObjectPanel : public NotifyConsumer {
   void set_zoom(double z);
   void update_zoom_buttons();
   void redraw();
+  void create_canvas_buffer();
+  void free_canvas_buffer();
   double px_per_mm();
   lv_point_t to_px(double mx, double my);
   const ObjBox *hit_test(const lv_point_t &point);

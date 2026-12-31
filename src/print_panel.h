@@ -10,6 +10,8 @@
 #include "mmu_panel.h"
 
 #include <map>
+#include <memory>
+#include <vector>
 
 class PrintPanel : public NotifyConsumer {
  public:
@@ -64,6 +66,13 @@ class PrintPanel : public NotifyConsumer {
     bool contains_metadata() const { return !metadata.is_null(); }
   };
 
+  // A thumbnail scaled down to the size its tile shows it at.
+  struct Picture {
+    std::vector<uint8_t> pixels;
+    lv_img_dsc_t image = {};
+    ~Picture() { lv_img_cache_invalidate_src(&image); }
+  };
+
   struct FileTile {
     std::string path;
     lv_obj_t *container;
@@ -76,6 +85,8 @@ class PrintPanel : public NotifyConsumer {
     lv_obj_t *loading_spinner = NULL;
     std::string filename_material;
     lv_obj_t *name = NULL;
+    std::shared_ptr<Picture> picture = nullptr;
+    std::string picture_source = "";
   };
 
   void show_files(int scroll_y);
@@ -89,6 +100,10 @@ class PrintPanel : public NotifyConsumer {
   void clear_files();
   void update_tile(FileTile &tile, const PrintFile &file);
   void update_tile_animations();
+  void update_tile_pictures();
+  void show_picture(FileTile &tile, const std::string &source);
+  void show_file_icon(FileTile &tile);
+  static std::shared_ptr<Picture> shrink_picture(const std::string &source, lv_coord_t width, lv_coord_t height);
   void stop_tile_spinner(FileTile &tile);
   void invalidate_thumbnail(const PrintFile &file);
   void show_browser();

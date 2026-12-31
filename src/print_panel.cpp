@@ -390,7 +390,126 @@ void PrintPanel::background() {
 
 void PrintPanel::invalidate_thumbnail(const PrintFile &file) {
   if (!file.thumbnail_path.empty()) {
-    lv_img_cache_invalidate_src(("A:" + file.thumbnail_path).c_str());
+    const std::string source = "A:" + file.thumbnail_path;
+    lv_img_cache_invalidate_src(source.c_str());
+    if (file_grid != NULL) {
+      for (auto &tile : tiles) {
+        if (tile.picture_source == source) {
+          show_file_icon(tile);
+        }
+      }
+    }
+  }
+}
+
+// The thumbnail averaged down to fit width x height, or nothing if it already
+// fits or cannot be read, in which case the file is shown as it is.
+std::shared_ptr<PrintPanel::Picture> PrintPanel::shrink_picture(const std::string &source, lv_coord_t width,
+                                                                lv_coord_t height) {
+#if LV_COLOR_DEPTH == 32
+  const int room_w = width - 5; // the margin fit_img() leaves
+  const int room_h = height - 5;
+  lv_img_header_t header;
+  if (room_w <= 0 || room_h <= 0 || lv_img_decoder_get_info(source.c_str(), &header) != LV_RES_OK ||
+      header.cf != LV_IMG_CF_TRUE_COLOR_ALPHA || (header.w <= room_w && header.h <= room_h)) {
+    return nullptr;
+  }
+  const int from_w = header.w;
+  const int from_h = header.h;
+  int w = room_w;
+  int h = std::max(1, from_h * room_w / from_w);
+  if (h > room_h) {
+    h = room_h;
+    w = std::max(1, from_w * room_h / from_h);
+  }
+
+  // opened directly, so the full size picture is not kept in the image cache
+  lv_img_decoder_dsc_t decoded = {};
+  if (lv_img_decoder_open(&decoded, source.c_str(), lv_color_black(), 0) != LV_RES_OK) {
+    return nullptr;
+  }
+  if (decoded.img_data == NULL) {
+    lv_img_decoder_close(&decoded);
+    return nullptr;
+  }
+
+  auto picture = std::make_shared<Picture>();
+  picture->pixels.resize(static_cast<size_t>(w) * h * 4);
+  uint8_t *to = picture->pixels.data();
+  for (int y = 0; y < h; ++y) {
+    const int top = y * from_h / h;
+    const int bottom = std::max(top + 1, (y + 1) * from_h / h);
+    for (int x = 0; x < w; ++x, to += 4) {
+      const int left = x * from_w / w;
+      const int right = std::max(left + 1, (x + 1) * from_w / w);
+      uint32_t sum[3] = {0, 0, 0};
+      uint32_t alpha = 0;
+      for (int sy = top; sy < bottom; ++sy) {
+        const uint8_t *from = decoded.img_data + (static_cast<size_t>(sy) * from_w + left) * 4;
+        for (int sx = left; sx < right; ++sx, from += 4) {
+          for (int c = 0; c < 3; ++c) {
+            sum[c] += from[c] * from[3];
+          }
+          alpha += from[3];
+        }
+      }
+      for (int c = 0; c < 3; ++c) {
+        to[c] = alpha == 0 ? 0 : sum[c] / alpha;
+      }
+      to[3] = alpha / ((bottom - top) * (right - left));
+    }
+  }
+  lv_img_decoder_close(&decoded);
+
+  picture->image.header.cf = LV_IMG_CF_TRUE_COLOR_ALPHA;
+  picture->image.header.w = w;
+  picture->image.header.h = h;
+  picture->image.data_size = picture->pixels.size();
+  picture->image.data = picture->pixels.data();
+  return picture;
+#else
+  return nullptr;
+#endif
+}
+
+void PrintPanel::show_picture(FileTile &tile, const std::string &source) {
+  if (tile.picture_source == source) {
+    return;
+  }
+  auto *box = lv_obj_get_parent(tile.preview);
+  lv_obj_update_layout(tile.container);
+  const lv_coord_t width = lv_obj_get_content_width(box);
+  const lv_coord_t height = lv_obj_get_content_height(box);
+  auto picture = shrink_picture(source, width, height);
+  if (picture) {
+    lv_img_set_src(tile.preview, &picture->image);
+    fit_img(tile.preview, width, height);
+  } else {
+    lv_img_set_src(tile.preview, source.c_str());
+    fit_img(tile.preview, width, height, 2 * LV_IMG_ZOOM_NONE);
+  }
+  lv_obj_center(tile.preview);
+  tile.picture = std::move(picture); // the old one goes once nothing shows it
+  tile.picture_source = source;
+}
+
+void PrintPanel::show_file_icon(FileTile &tile) {
+  lv_img_set_src(tile.preview, LV_SYMBOL_FILE);
+  fit_img(tile.preview, scale_r(32), scale_r(32));
+  lv_obj_center(tile.preview);
+  tile.picture.reset();
+  tile.picture_source.clear();
+}
+
+// Only the tiles on screen hold a picture.
+void PrintPanel::update_tile_pictures() {
+  for (auto &tile : tiles) {
+    const PrintFile *file = find_file(tile.path);
+    if (file != NULL && !file->thumbnail_path.empty() && lv_obj_is_visible(tile.container)) {
+      show_picture(tile, "A:" + file->thumbnail_path);
+    } else if (!tile.picture_source.empty()) {
+      show_file_icon(tile);
+    }
   }
 }
 
@@ -637,9 +756,7 @@ void PrintPanel::update_tile(FileTile &tile, const PrintFile &file) {
     lv_label_set_text(tile.material, tile.filename_material.empty() ? "Loading..." : tile.filename_material.c_str());
     lv_label_set_text(tile.time, "");
     lv_label_set_text(tile.weight, "");
-    lv_img_set_src(tile.preview, LV_SYMBOL_FILE);
-    fit_img(tile.preview, scale_r(32), scale_r(32));
-    lv_obj_center(tile.preview);
+    show_file_icon(tile);
     return;
   }
   const auto &metadata = file.metadata["result"];
@@ -653,18 +770,15 @@ void PrintPanel::update_tile(FileTile &tile, const PrintFile &file) {
   lv_label_set_text(tile.weight, weight > 0 ? fmt::format("{:.1f} g", weight).c_str() : "? g");
   if (!file.thumbnail_path.empty()) {
     const std::string source = "A:" + file.thumbnail_path;
-    const char *current_source = static_cast<const char *>(lv_img_get_src(tile.preview));
-    if (current_source == NULL || std::strcmp(current_source, source.c_str()) != 0) {
-      lv_img_set_src(tile.preview, source.c_str());
+    if (tile.picture_source != source) {
+      show_file_icon(tile);
     }
-    auto *box = lv_obj_get_parent(tile.preview);
     lv_obj_update_layout(tile.container);
-    fit_img(tile.preview, lv_obj_get_content_width(box), lv_obj_get_content_height(box), 2 * LV_IMG_ZOOM_NONE);
-    lv_obj_center(tile.preview);
+    if (lv_obj_is_visible(tile.container)) {
+      show_picture(tile, source);
+    }
   } else {
-    lv_img_set_src(tile.preview, LV_SYMBOL_FILE);
-    fit_img(tile.preview, scale_r(32), scale_r(32));
-    lv_obj_center(tile.preview);
+    show_file_icon(tile);
   }
 }
 
@@ -763,6 +877,7 @@ void PrintPanel::load_visible_metadata() {
     return;
   }
   update_tile_animations();
+  update_tile_pictures();
   if (refreshing_files || metadata_pending) {
     return;
   }

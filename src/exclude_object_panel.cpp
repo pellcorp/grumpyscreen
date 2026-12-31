@@ -131,9 +131,6 @@ ExcludeObjectPanel::ExcludeObjectPanel(KWebSocketClient &websocket_client, std::
   , panel_cont(create_screen(NULL))
   , canvas(lv_canvas_create(panel_cont))
   , canvas_dim(calc_canvas_dim())
-  // true colour, so 230KB at 480x272: a smaller format would need a palette
-  // for the theme colours and the recolours; left as is
-  , canvas_buf(static_cast<lv_color_t *>(malloc(LV_CANVAS_BUF_SIZE_TRUE_COLOR(canvas_dim, canvas_dim))))
   , info_cont(create_row(panel_cont))
   , status_label(lv_label_create(info_cont))
   , zoom_row(create_row(info_cont))
@@ -146,13 +143,12 @@ ExcludeObjectPanel::ExcludeObjectPanel(KWebSocketClient &websocket_client, std::
   lv_obj_set_flex_flow(panel_cont, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(panel_cont, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
 
-  lv_canvas_set_buffer(canvas, canvas_buf, canvas_dim, canvas_dim, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_add_flag(canvas, LV_OBJ_FLAG_HIDDEN);
   // The bed drawing has always been a near-black plate in a grey frame, and a
   // square one: a canvas paints its whole buffer, so a radius rounds the border
   // and leaves the bitmap's own corners showing outside it.
   lv_obj_set_style_border_width(canvas, plate_border(), 0);
   lv_obj_set_style_border_color(canvas, col(BORDER_DIM), 0);
-  lv_canvas_fill_bg(canvas, BED_BG, LV_OPA_COVER);
 
   // a tap highlights an object, a long press excludes it, a drag moves the
   // zoomed view
@@ -207,8 +203,34 @@ void ExcludeObjectPanel::foreground() {
   load_bed_bounds();
   reset_view();
   selected_name.clear();
+  create_canvas_buffer();
   redraw();
   lv_obj_move_foreground(panel_cont);
+}
+
+// The drawing is by far the panel's largest allocation, so it is only held
+// while the panel is open.
+void ExcludeObjectPanel::create_canvas_buffer() {
+  if (canvas_buf != NULL) {
+    return;
+  }
+  canvas_buf = static_cast<lv_color_t *>(malloc(LV_CANVAS_BUF_SIZE_TRUE_COLOR(canvas_dim, canvas_dim)));
+  if (canvas_buf == NULL) {
+    LOG_ERROR("No memory for the exclude object drawing");
+    return;
+  }
+  lv_canvas_set_buffer(canvas, canvas_buf, canvas_dim, canvas_dim, LV_IMG_CF_TRUE_COLOR);
+  lv_obj_clear_flag(canvas, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ExcludeObjectPanel::free_canvas_buffer() {
+  if (canvas_buf == NULL) {
+    return;
+  }
+  lv_obj_add_flag(canvas, LV_OBJ_FLAG_HIDDEN);
+  lv_img_cache_invalidate_src(lv_canvas_get_img(canvas));
+  free(canvas_buf);
+  canvas_buf = NULL;
 }
 
 void ExcludeObjectPanel::consume(json &j) {
@@ -221,6 +243,7 @@ void ExcludeObjectPanel::consume(json &j) {
       pending_name.clear();
       confirm_mbox = nullptr;
       lv_obj_move_background(panel_cont);
+      free_canvas_buffer();
       return;
     }
   }
@@ -310,6 +333,9 @@ lv_point_t ExcludeObjectPanel::to_px(double mx, double my) {
 }
 
 void ExcludeObjectPanel::redraw() {
+  if (canvas_buf == NULL) {
+    return;
+  }
   obj_boxes.clear();
   lv_canvas_fill_bg(canvas, BED_BG, LV_OPA_COVER);
 
@@ -636,5 +662,6 @@ void ExcludeObjectPanel::handle_callback(lv_event_t *e) {
   if (btn == back_btn.get_container()) {
     is_foreground = false;
     lv_obj_move_background(panel_cont);
+    free_canvas_buffer();
   }
 }
