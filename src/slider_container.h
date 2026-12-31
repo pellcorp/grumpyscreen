@@ -47,6 +47,8 @@ class SliderContainer {
   void set_range(int min_range, int max_range);
 
   void update_value(int value);
+  // the measured speed, small, beside the value; negative hides it
+  void set_rpm(int rpm);
 
   void handle_value_update(lv_event_t *event);
 
@@ -66,6 +68,7 @@ class SliderContainer {
   lv_obj_t *slider_value;
   ButtonContainer max_btn;
   std::string unit;
+  lv_obj_t *rpm_label = NULL;
 };
 
 #endif // __SLIDER_CONTAINER_H__

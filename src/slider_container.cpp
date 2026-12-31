@@ -149,6 +149,30 @@ void SliderContainer::update_value(int value) {
   lv_slider_set_value(slider, value, LV_ANIM_ON);
 }
 
+void SliderContainer::set_rpm(int rpm) {
+  if (rpm_label == NULL) {
+    if (rpm < 0) {
+      return;
+    }
+    // the value and the speed share the line under the slider
+    lv_obj_t *line = create_row(slider_cont);
+    lv_obj_set_size(line, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(line, gap(), 0);
+    lv_obj_set_parent(slider_value, line);
+    rpm_label = lv_label_create(line);
+    lv_obj_add_style(rpm_label, &styles().dim_label, 0);
+    lv_obj_set_style_text_font(rpm_label, scale_font(10), 0);
+  }
+  if (rpm < 0) {
+    lv_obj_add_flag(rpm_label, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_clear_flag(rpm_label, LV_OBJ_FLAG_HIDDEN);
+    set_label_if_changed(rpm_label, fmt::format("{} RPM", rpm).c_str());
+  }
+}
+
 void SliderContainer::handle_value_update(lv_event_t *event) {
   lv_obj_t * obj = lv_event_get_target(event);
   update_value((int)lv_slider_get_value(obj));
