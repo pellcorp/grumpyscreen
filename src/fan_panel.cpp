@@ -7,6 +7,15 @@
 
 using namespace Theme;
 
+namespace {
+
+// Klipper reports null for a fan without a tachometer
+int rpm_of(const json &rpm) {
+  return rpm.is_number() ? static_cast<int>(rpm.template get<double>()) : -1;
+}
+
+} // namespace
+
 FanPanel::FanPanel(KWebSocketClient &websocket_client, std::mutex &lock)
   : NotifyConsumer(lock)
   , ws(websocket_client)
@@ -60,6 +69,11 @@ void FanPanel::consume(json &j) {
       int v = static_cast<int>(fan_value.template get<double>() * 100);
       f.second->update_value(v);
     }
+
+    const json::json_pointer rpm(fmt::format("/params/0/{}/rpm", f.first));
+    if (j.contains(rpm)) {
+      f.second->set_rpm(rpm_of(j[rpm]));
+    }
   }
 }
 
@@ -111,6 +125,9 @@ void FanPanel::foreground() {
       int v = static_cast<int>(fan_value.template get<double>() * 100);
       f.second->update_value(v);
     }
+
+    f.second->set_rpm(rpm_of(State::get_instance()
+      ->get_data(json::json_pointer(fmt::format("/printer_state/{}/rpm", f.first)))));
   }
   
   lv_obj_move_foreground(fanpanel_cont);
