@@ -93,6 +93,17 @@ class PrintStatusPanel : public NotifyConsumer {
   void update_active_extruder(const json &update);
   json current_file;
 
+  // asks to keep a Z offset that was baby stepped during the print
+  void prompt_save_z_offset();
+  void save_z_offset();
+  static void _handle_save_z_offset(lv_obj_t *, uint32_t button_idx, void *user_data) {
+    if (button_idx == 1) {
+      static_cast<PrintStatusPanel *>(user_data)->save_z_offset();
+    }
+  }
+  bool cancelled_here_ = false;
+  double z_offset_to_save_ = 0.0;
+
   std::map<std::string, int> fan_speeds;
   std::string chamber_sensor_key_;
   bool is_foreground_ = false;

@@ -18,6 +18,13 @@ class FineTunePanel : public NotifyConsumer {
   ~FineTunePanel();
   void foreground();
   void consume(json &j);
+  // forgets the Z changes of an earlier print
+  void forget_z_change() { z_changed = false; }
+  // whether Z was changed here since then, and the offset it was changed to
+  bool z_change(double &offset) const {
+    offset = z_offset;
+    return z_changed;
+  }
 
  private:
   // a parameter row: a readout card (icon, name, value) and its -, + and
@@ -48,6 +55,8 @@ class FineTunePanel : public NotifyConsumer {
   Selector step_selector;        // Z offset and pressure advance step
   Selector multiplier_selector;  // speed and flow step
   ButtonContainer back_btn;
+  bool z_changed = false;
+  double z_offset = 0.0;
 };
 
 #endif  // __FINETINE_PANEL_H__

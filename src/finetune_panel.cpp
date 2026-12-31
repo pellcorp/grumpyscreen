@@ -161,6 +161,20 @@ void FineTunePanel::handle_btn(lv_obj_t *btn) {
   const char *mult = lv_btnmatrix_get_btn_text(multiplier_selector.get_selector(),
                                                multiplier_selector.get_selected_idx());
 
+  // kept here as well as in Klipper: an end or cancel macro may clear it
+  if (btn == z.reset || btn == z.up || btn == z.down) {
+    if (!z_changed) {
+      auto cur = state->get_data("/printer_state/gcode_move/homing_origin/2"_json_pointer);
+      z_offset = cur.is_number() ? cur.template get<double>() : 0.0;
+      z_changed = true;
+    }
+    if (btn == z.reset) {
+      z_offset = 0.0;
+    } else {
+      z_offset += btn == z.up ? std::stod(step) : -std::stod(step);
+    }
+  }
+
   if (btn == z.reset) {
     ws.gcode_script("SET_GCODE_OFFSET Z=0 MOVE=1");
   } else if (btn == z.up || btn == z.down) {

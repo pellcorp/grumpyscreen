@@ -2,6 +2,7 @@
 #include "config.h"
 #include "exclude_object_panel.h"
 #include "finetune_panel.h"
+#include "simple_dialog.h"
 #include "state.h"
 #include "utils.h"
 #include "logger.h"
@@ -338,6 +339,12 @@ void PrintStatusPanel::consume(json &j) {
       reset();
       populate(); // State already holds this update's filename
       foreground(); // auto move to front when print is detected
+      finetune_panel.forget_z_change();
+      cancelled_here_ = false;
+    }
+    const bool was_printing = print_state_ == "printing" || print_state_ == "paused";
+    if (was_printing && (print_status == "complete" || (print_status == "cancelled" && cancelled_here_))) {
+      prompt_save_z_offset();
     }
     print_state_ = print_status;
 	  
@@ -533,6 +540,7 @@ void PrintStatusPanel::handle_callback(lv_event_t *event) {
     }
     ws.send_jsonrpc("printer.print.resume");
   } else if (btn == cancel_btn.get_container()) {
+    cancelled_here_ = true;
     ws.send_jsonrpc("printer.print.cancel");
   } else if (btn == finetune_btn.get_container()) {
     finetune_panel.foreground();
@@ -541,6 +549,32 @@ void PrintStatusPanel::handle_callback(lv_event_t *event) {
   } else if (btn == mini_print_status.get_container()) {
     foreground();
   }
+}
+
+void PrintStatusPanel::prompt_save_z_offset() {
+  if (!finetune_panel.z_change(z_offset_to_save_) || std::abs(z_offset_to_save_) < 0.001) {
+    return;
+  }
+  finetune_panel.forget_z_change();
+
+  static const char *buttons[] = {"Not now", "Save", ""};
+  SimpleDialogOptions options{};
+  options.buttons = buttons;
+  options.highlighted_button_idx = 1;
+  options.result_cb = _handle_save_z_offset;
+  options.user_data = this;
+  create_configurable_dialog(lv_layer_top(), "Save Z offset",
+      fmt::format("Keep the Z offset of {:+.3f} mm?\nKlipper will restart.", z_offset_to_save_).c_str(), options);
+}
+
+void PrintStatusPanel::save_z_offset() {
+  auto endstop = State::get_instance()->get_data(
+      "/printer_state/configfile/settings/stepper_z/endstop_pin"_json_pointer);
+  const bool probe = endstop.is_string() &&
+      endstop.template get<std::string>().find("z_virtual_endstop") != std::string::npos;
+  // without MOVE=1 nothing moves: this only restores what a macro may have cleared
+  ws.gcode_script(fmt::format("SET_GCODE_OFFSET Z={:.3f}\nZ_OFFSET_APPLY_{}\nSAVE_CONFIG",
+                              z_offset_to_save_, probe ? "PROBE" : "ENDSTOP"));
 }
 
 void PrintStatusPanel::update_time_progress(uint32_t time_passed) {
